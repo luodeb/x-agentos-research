@@ -20,7 +20,7 @@ X-Kernel 是上游仓库的独立工程(约 70 万行),以 **submodule** 引入,
 `feat/agent-task-m0` 分支的某个提交上:
 
 ```bash
-git clone --recurse-submodules https://gitee.com/luodeb/x-agentos-reasearch.git
+git clone --recurse-submodules git@gitee.com:luodeb/x-agentos-research.git
 # 已经 clone 过的:
 git submodule update --init --recursive
 ```
