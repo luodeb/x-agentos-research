@@ -1,0 +1,4 @@
+[submodule "x-kernel"]
+	path = x-kernel
+	url = https://gitee.com/luodeb/x-kernel.git
+	branch = feat/agent-task-m0

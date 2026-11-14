@@ -16,7 +16,16 @@
 
 ## 内核实现
 
-X-Kernel 是上游仓库的独立工程(约 70 万行),不在本仓库内。本项目的改动在:
+X-Kernel 是上游仓库的独立工程(约 70 万行),以 **submodule** 引入,固定在
+`feat/agent-task-m0` 分支的某个提交上:
+
+```bash
+git clone --recurse-submodules https://gitee.com/luodeb/x-agentos-reasearch.git
+# 已经 clone 过的:
+git submodule update --init --recursive
+```
+
+单独取内核:
 
 ```bash
 git clone -b feat/agent-task-m0 https://gitee.com/luodeb/x-kernel.git
