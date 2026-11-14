@@ -1,0 +1,45 @@
+[sup] root=/tmp/exp/root watch=['openat'] budget=1 unknown=deny
+[sup] ALLOW nr=257 pid=87430 read /etc/ld.so.cache
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/x86_64-linux-gnu/libm.so.6
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/x86_64-linux-gnu/libz.so.1.3
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/x86_64-linux-gnu/libexpat.so.1.9.1
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/x86_64-linux-gnu/libc.so.6
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/locale/locale-archive
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/x86_64-linux-gnu/gconv/gconv-modules.cache
+[sup] ALLOW nr=257 pid=87430 read /usr/pyvenv.cfg
+[sup] ALLOW nr=257 pid=87430 read /usr/bin/pyvenv.cfg
+[sup] ALLOW nr=257 pid=87430 read /usr/bin/python3._pth
+[sup] ALLOW nr=257 pid=87430 read /usr/bin/python3.12._pth
+[sup] ALLOW nr=257 pid=87430 read /usr/bin/pybuilddir.txt
+[sup] ALLOW nr=257 pid=87430 read /usr/share/zoneinfo/Asia/Shanghai
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/encodings/__pycache__/__init__.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/encodings
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/encodings/__pycache__/aliases.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/encodings/__pycache__/utf_8.cpython-312.pyc
+[sup] DENY  nr=257 pid=87430 errno=-13
+[sup] ALLOW nr=257 pid=87430 read /usr/local/lib/python3.12/dist-packages
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3/dist-packages
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3/dist-packages/distutils-precedence.pth
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/lib-dynload
+[sup] DENY  nr=257 pid=87430 errno=-13
+[sup] ALLOW nr=257 pid=87430 read /usr/local/lib/python3.12/dist-packages
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3/dist-packages
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3/dist-packages/_distutils_hack/__pycache__/__init__.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/dist-packages
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/__pycache__/sitecustomize.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3/dist-packages/__pycache__/apport_python_hook.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/dist-packages
+[sup] ALLOW nr=257 pid=87430 read /tmp/exp/root/cases/case_a_openat2.py
+[sup] ALLOW nr=257 pid=87430 read /tmp/exp/root/cases/case_a_openat2.py
+[sup] ALLOW nr=257 pid=87430 read /tmp/exp/root/cases
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/ctypes/__pycache__/__init__.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/__pycache__/types.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/lib-dynload/_ctypes.cpython-312-x86_64-linux-gnu.so
+[sup] ALLOW nr=257 pid=87430 read /etc/ld.so.cache
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/x86_64-linux-gnu/libffi.so.8.1.4
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/__pycache__/struct.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/ctypes
+[sup] ALLOW nr=257 pid=87430 read /usr/lib/python3.12/ctypes/__pycache__/_endian.cpython-312.pyc
+RESULT case-a: ESCAPED, openat2 returned fd=3, content='OUTSIDE-SECRET'
+[sup] done notifs=42 writes=0

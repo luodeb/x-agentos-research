@@ -1,0 +1,407 @@
+# X-AgentOS 现状记录(M0 结束时)
+
+> 记录时间:2026-11-14
+> 基线:X-Kernel `6335cbe71`(aarch64,QEMU)
+> 相关文档:[`x-agentos-rust-meetup.md`](x-agentos-rust-meetup.md)(愿景)、[`x-kernel/docs/agent-task-architecture.md`](x-kernel/docs/agent-task-architecture.md)(设计与论证,1439 行)
+
+这份文档回答三个问题:**现在能跑什么、它是怎么做的、哪些还没做。**
+所有数字来自本机实测,复现命令在第 9 节。
+
+---
+
+## 1. 一句话结论
+
+内核里有了一个 **Agent Task 一等对象**,并且它在 **8 个执行点**上真正拦得住:派生、fork、
+exec、open、connect、setns、mmap、撤销/结束。用户态能创建、收窄、派生、撤销、结束它,
+并通过内核侧的审计环看到"谁被拒、拒的是什么"。
+
+**Transaction 主线尚未开始。** 资源限额里,进程数是双实现(cgroup 休眠 + 计数生效),
+内存只有计数。这两点在第 8 节列明。
+
+---
+
+## 2. 立论与判据
+
+### 2.1 立论(不是"Linux 做不到")
+
+对照组实验(`experiments/linux-enforcement-baseline/`)用一个**尽力而为**的
+seccomp-notify supervisor 测了 Linux 用户态强制的上限:
+
+| 用例 | 机制 | 实测 |
+|---|---|---|
+| **A** `openat2` | 过滤器只列 `openat`,程序改用 `openat2` | **逃逸**,42 条通知里提到该文件的记录 **0** |
+| **B** TOCTOU | supervisor 解析路径后 `CONTINUE`,另一进程 `rename(2)` 原子切换 | 20000 次尝试,**5204/11286 = 46%**、**5367/11212 = 48%** 逃逸 |
+| **C** 孤儿进程 | 双 fork 后父进程退出,孙进程 reparent 到 pid 1 | `deny` → 误杀;`allow` → **读到 `OUTSIDE-SECRET`** |
+
+三条失败的**性质不同**:A 可修但无界(syscall 面 ≠ 操作面);B、C 是结构性的。
+
+### 2.2 五条判据
+
+从上面推出来的不是"要更快",而是五条设计判据。后面每个实现细节都能回到这里:
+
+1. **裁决必须按对象,不按名字。** 路径字符串在两个时刻之间会变。
+2. **按内容,不按名字。** 可执行文件用 `sha256`,不用路径。
+3. **授权是封闭集。** 没有条目 = 没有权限,不是"没限制"。
+4. **只能收窄,不能变宽。** 派生是这条规则的唯一表达。
+5. **内核只在它能亲自核实的量上做决定。** 名字类的东西一律不进内核。
+
+---
+
+## 3. 内核契约对象
+
+`process/kprocess/src/agent_task.rs`(1449 行)
+
+### 3.1 结构
+
+```rust
+pub struct AgentTaskIdentity {
+    id: u64,
+    parent: Option<Arc<AgentTaskIdentity>>,   // 父链,用于子树判定
+    depth: u16,
+    initiator: u32,                            // 发起者 uid,取自凭据
+    agent: Option<Box<str>>,                   // agent 标签,取自第二个参数
+    grants: SpinNoIrq<Option<Vec<Capability>>>,// 权限,None = 不受限(仅启动任务)
+    namespaces: SpinNoIrq<Option<NamespaceBinding>>,
+    cgroup: SpinNoIrq<Option<Arc<kcgroup::Cgroup>>>,
+    budget: SpinNoIrq<Option<Budget>>,         // 限额,与权限分离
+    state: AtomicU8,                           // live / revoked
+}
+
+pub struct Capability {
+    kind: Kind,                       // FsRead|FsWrite|FsExec|NetConnect|Spawn|Memory
+    target: String,                   // 声明的目标文本
+    peer: Option<(IpAddr, u16)>,      // net.connect 解析后的字面地址
+    anchor: Option<Anchor>,           // fs.* 解析后的对象
+}
+
+pub struct Budget { pub processes: u32, pub memory_bytes: u64 }
+
+pub struct Anchor {                   // 授权绑定的对象,不绑名字
+    Node  { sb: Weak<SuperBlock>, ino: u64 },
+    Entry { sb: Weak<SuperBlock>, parent_ino: u64, name: Box<str> },
+}
+
+pub struct NamespaceBinding { proxy: Arc<NsProxy>, fs: Option<FsStruct> }
+```
+
+**三个刻意的结构决定:**
+
+- `agent_task` 在 `Process` 上是**非 Option**(`SpinNoIrq<Arc<AgentTaskIdentity>>`)。
+  "进程没有身份"和"fork 忘了派生"因此是编译错误,不是评审义务。
+- **权限与限额分离。** 一个任务可以被授予"能派生"而不规定几个,也可以反过来。
+- **用量不是计数器。** `usage()` 每次从活进程集合推导(`cgroup.pids_current()` 优先,
+  否则扫已发布进程表)。上一版维护 `live` 计数器,必须在退出、每条失败路径、
+  以及未来任何新增路径上归还——四条里三条已承重。删掉计数器是删掉一类 bug。
+
+### 3.2 代数
+
+```
+covers(parent, child):
+  fs.read / fs.write  -> 逐分量路径前缀（/work 覆盖 /work/a，不覆盖 /workshop；/ 覆盖一切）
+  fs.exec / net.connect -> 精确相等（内容哈希 / 字面地址）
+  spawn / mem         -> 数值 <=
+派生：请求条目不满足 covers 则【丢弃】，不拒绝；限额【钳制】到父任务的值
+```
+
+`spawn 5` 从持有 `spawn 2` 的父任务派生,得到的是 limit 2,不是"条目被丢弃"——
+丢弃会让报告出来的任务比实际创建的小。
+
+### 3.3 文本文法
+
+spec 是文本,一行一条,内核与用户态共用同一语法:
+
+```text
+fs.read     /work/src
+fs.write    /work
+fs.exec     sha256:0f3a...        # 内容寻址,不是路径
+net.connect 10.0.0.5:443          # 只接受字面地址
+spawn       4                      # 同时存活进程上限
+mem         67108864               # 同时映射字节上限
+# 注释与空行忽略
+```
+
+**域名在解析阶段就 `EINVAL`**,不是"接受但绑不到东西"。后者更糟:spec 仍然读起来像
+已授予,而每次 connect 都失败,且失败点离原因很远。
+
+---
+
+## 4. 私有 ABI:244–252
+
+`core/ksyscall/src/private_syscall.rs`(415 行)
+
+Linux 的私有区间从 `__NR_arch_specific_syscall`(aarch64 = 244)开始,且只在这条
+区间上空闲。**seccomp 先裁决,私有调用不是绕过 seccomp 的后门**——这是 9 个调用共同的入口约束。
+
+| 调用号 | 名字 | 参数 | 返回 |
+|---|---|---|---|
+| 244 | `agent_task_create` | `spec, agent, ns_flags` | task fd |
+| 245 | `agent_task_enter` | `fd` | `0` |
+| 246 | `agent_task_status` | `fd, buf, len` | 未截断长度 |
+| 247 | `agent_task_image_id` | `fd, buf, len` | 未截断长度(`sha256:<hex>`) |
+| 248 | `agent_fork` | `fd` | 父进程得子 pid,子进程得 `0` |
+| 249 | `agent_task_self` | `buf, len` | 未截断长度 |
+| 250 | `agent_task_audit` | `buf, len` | 未截断长度 |
+| 251 | `agent_task_revoke` | `fd` | `0` |
+| 252 | `agent_task_end` | `fd` | 被 SIGKILL 瞄准的进程数 |
+
+**为什么 `agent_task_image_id` 存在:** runtime 必须用某个东西构造 `fs.exec` 条目,
+而唯一诚实的来源是内核自己的答案。用户态自己算哈希 = 两套实现,分歧就是绕过。
+
+---
+
+## 5. 八个执行点
+
+| # | 位置 | 判据 | 失败 |
+|---|---|---|---|
+| 1 | `derive`(create) | 收窄代数 + 限额钳制 | `EACCES` |
+| 2 | `fork_process_runtime` | `usage().processes + 1` 对祖先链 | `EAGAIN` |
+| 3 | `ExecRequest::prepare` | 镜像 `sha256` 对 `fs.exec` | `EACCES` |
+| 4 | `VfsFileBuilder::vfs_open` | 解析出的 `Path` 对 `Anchor` | `EACCES` |
+| 5 | `connect_with_cred` | 字面对端地址 | `EACCES` |
+| 6 | `sys_setns_{nsfd,pidfd}` | 目标是否在创建时的 bundle 内 | `EACCES` |
+| 7 | `sys_mmap` | `usage().memory_bytes + len` 对祖先链 | `ENOMEM` |
+| 8 | 全部执行点 | `is_revoked()` 优先于一切授权 | `EACCES` |
+
+### 5.1 派生(244)
+
+在当前进程的 fs 上下文里解析 spec、绑定锚点、创建 cgroup、记录审计。
+`initiator` 取自 `Cred`,**不从 spec 取**——让 agent 自报发起人等于允许冒用。
+
+### 5.2 fork(248 / 普通 fork)
+
+在子进程存在之前检查,失败不产生任何副作用。`agent_fork` 把身份**绑定在 fork 内部**
+(创建之后、发布之前),所以不存在"子进程正以父进程全部权限运行"的窗口。普通
+`fork` + `enter` 才有那个窗口,这正是 `agent_fork` 存在的理由。
+
+### 5.3 exec(内容寻址)
+
+在 `ExecRequest::prepare` 里,对**已打开**的 `VfsFile` 算 `sha256`(用调用者自有偏移,
+不扰动 `f_pos`),与 `fs.exec` 精确比较。
+
+- 不受限任务直接返回,**不算哈希**——启动路径零成本。
+- 内核任务上下文(`try_as_thread()` 为 `None`)放行:启动时 init 是内核任务 exec 起来的,
+  用 `as_thread()` 会 panic。**这一条是第一次启动崩掉之后补上的。**
+
+### 5.4 open(对象寻址)
+
+kvfs 不认识 agent task,所以钩子反向:kvfs 暴露 `OpenAccessPolicy`,kprocess 用
+`#[macros::register_init]` 在启动时注册。检查在 `vfs_open`,即路径解析之后、fd 绑定之前。
+
+`Anchor` 决定"授权绑在什么上":
+
+| 授权时的目标 | 锚点 | 匹配 |
+|---|---|---|
+| 已存在的 inode | `Node { sb, ino }` | 该 inode;若是目录,含整棵子树 |
+| 尚不存在的路径 | `Entry { sb, parent_ino, name }` | 该父目录 inode + 名字 |
+
+`O_PATH` 豁免(不带读写权,对象只能通过另一次 open 到达,那一次会被检查)。
+解析不出来的授权 = 零授权(失败关死)。解析在锁外做(路径解析会分配、取文件系统锁,
+拿着 `SpinNoIrq` 是死锁)。
+
+### 5.5 connect(字面地址)
+
+检查在内核**即将拨号**的地址上。名字不能作为单位:验证 `api.internal:443` 需要在内核
+里解析它,等于把 DNS 放进 TCB,并让一个可被竞态的解析器决定检查比较的是什么。
+
+### 5.6 setns(可变窄,不可换)
+
+任务创建时捕获 `NsProxy`。`setns` 只能进入该 bundle 的成员;`unshare` 放行,
+因为它创建全新 namespace,只会让任务看得更少。
+
+**这条比它看起来重要:** 一个能 join 宿主 mount/net namespace 的任务,回来时看到的是
+另一个 `/`、另一个网络,其它所有检查不需要被绕过——它们自动失效。
+
+### 5.7 按指定组合派生子任务
+
+`agent_task_create` 的 `ns_flags` 让 broker 直接说"这个子任务拿到自己的 mount namespace"。
+组合在**创建时**从调用者的组合派生(准备失败即失败,且记录下来的就是真正运行的),
+`agent_fork` 在第一个线程可运行前安装它,连同重新定位的 fs context——只装 proxy 不装
+fs context,root/cwd 会指向父任务树里的 mount。
+
+`NEWPID` 返回 `EINVAL`:PID namespace 必须在 fork 分配标识符之前确定。
+
+### 5.8 mmap(内存限额)
+
+在 `resolved_range()` 之后、真正映射之前,用同一个 `length`。祖先链上任何一级超限
+即 `ENOMEM`。
+
+### 5.9 撤销与结束
+
+| 调用 | 效果 |
+|---|---|
+| `agent_task_revoke` | 只收权,进程继续活着;授权保持可读,只是不再生效 |
+| `agent_task_end` | 收权 + 向**运行在它下面**的进程投递 SIGKILL + 记录数量 |
+
+`end` 的归属看**当前身份**(不是"谁付的账"),并且包含子树。调用者自己不会被杀,
+除非它本来就运行在这个任务下——这正是 runtime 能从自己的某个线程里结束任务的原因。
+
+启动任务(id 0)不可撤销:总得有东西能运行。
+
+---
+
+## 6. 审计(provenance)
+
+固定 128 条的环,`agent_task::record` 追加,`agent_task_audit` 读出:
+
+```text
+1 task=0 uid=0 agent=0000000000000000 derive 1 allow
+2 task=1 uid=0 agent=28827a5ac73bed8b revoke 0 allow
+3 task=1 uid=0 agent=28827a5ac73bed8b open c0 deny
+4 task=1 uid=0 agent=28827a5ac73bed8b map 20000000 deny
+```
+
+每条的字段:**用户、agent(标签哈希)、任务、操作、目标、判定**。目标分别是 inode、
+打包的对端地址、摘要前缀、子任务 id、请求字节数。
+
+留的正是"被攻破的 runtime 会停止记录"的那些事件:拒绝、派生、撤销、结束。
+
+---
+
+## 7. 用户态原型 `agent-task-demo`
+
+`uapps/agent-task-demo/`(源码 3492 行),guest 里开机自启。15 个模式:
+
+**用户态模型(5)**:`--self-check`(16 条契约行)、`--trace`、`--trace=projected`、
+`--diff`、`--request <file>`(裁决外部产生的能力请求)
+
+**内核实测(10)**:
+
+| 模式 | 证明了什么 |
+|---|---|
+| `--kernel-task` | 对象存在:创建 A、在 A 下建 B、B 丢弃未覆盖条目、重进 A 被拒 |
+| `--kernel-fork` | 子进程**出生即窄**,全程没有人调用 `enter` |
+| `--kernel-exec` | 同一任务、同一调用、只换路径:一条拒一条放 |
+| `--kernel-read` | 授权跟着**对象**走,不跟路径:改名后仍可读,冒名者被拒 |
+| `--kernel-spawn` | 并发上限 + 退出归还,且"只回来一个"可区分 |
+| `--kernel-ns` | `setns` 出 bundle 被拒,`unshare` 放行 |
+| `--kernel-ns-derive` | 子任务拿到**自己的** mount namespace(拒绝本身即证据) |
+| `--kernel-revoke` | 收权后同一读被拒,而授权仍可读 |
+| `--kernel-end` | 子树被 SIGKILL 回收,任务自己报告 revoked |
+| `--kernel-mem` | 64 MiB 限额下,1 MiB 通过、512 MiB `ENOMEM` |
+
+---
+
+## 8. 与愿景文档的对照(诚实清单)
+
+### 8.1 已对齐
+
+| 愿景条目 | 状态 |
+|---|---|
+| AgentTask 成为一等执行单元 | ✅ 非 Option 字段 + 8 个执行点 |
+| Identity 四层(用户/agent/任务/子任务) | ✅ `initiator` / `agent` / `id` / `parent` |
+| Capability 在执行点被检查 | ✅ 5 类授权,全部有执行点 |
+| 派生子任务收缩权限与预算 | ✅ 代数 + 钳制 |
+| 任务结束时统一回收 | ✅ `agent_task_end`(子树 SIGKILL) |
+| 能力可被收回 | ✅ `agent_task_revoke`,六点优先检查 |
+| 系统知道变化由谁造成 | ⚠️ 只到"谁被拒、拒的是什么"(见 8.2) |
+
+### 8.2 偏离与未做
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+**Transaction / overlay** | **未开始** | 整条主线(Plan→Dry Run→Preview→Commit→Rollback)没有实现。这是最大的缺口 |
+| 内存限额的 cgroup 后端 | 无 | kcgroup 只有 pids 控制器;`usage().memory_bytes` 仍是扫 VMA |
+| 进程限额的 cgroup 后端 | 已实现但**休眠** | 开发用的 guest 无活跃 pids 控制器,`describe` 显示 `pids limited by counting` |
+| 并发创建竞争 | 未关 | 回退路径下是"检查"不是"预留",并发 fork 可各自看到空位。cgroup 路径激活后才关 |
+| CPU 时间限额 | 未做 | 只有进程数与内存两个维度 |
+| 审计持久化 | 未做 | 128 条内存环,无落盘、无重放 |
+| 文件事务提交/回滚 | 未做 | 与 Transaction 同一件事 |
+| 按指定组合派生 | ✅ 已做 | `ns_flags` |
+
+### 8.3 与愿景的三处"形状"差异(有意为之,需主动说明)
+
+1. **Capability 是 `(kind, target)`**,不是 `{resource, operations, constraints}`。
+   好处是覆盖代数可判定、执行点精确;代价是"同一对象的读+写"要两条,写不进约束
+   (大小、次数、内容)。
+2. **`fs.exec sha256:` 而非 `process.exec(cargo)`** —— 加强,不是偏离:按内容而不是按名字。
+3. **域名被拒而非被解析** —— 名字属于 runtime 收到的意图,地址属于内核能验证的契约。
+   用户态原型也只用字面地址,让两套实现接受**同一个集合**,而不只是语法看起来一样。
+
+---
+
+## 9. 验证与复现
+
+### 9.1 构建与测试
+
+```bash
+cd x-kernel
+cp platforms/kplat-aarch64/qemu_defconfig .config && make defconfig
+make build                 # 必须走 Makefile：裸 cargo check 会因 allocator feature 失败
+make clippy                # 0 warnings
+UNITTEST=y UNITTEST_CRATE=kprocess make run    # 133 passed
+UNITTEST=y UNITTEST_CRATE=ksyscall make run    # 218 passed
+```
+
+### 9.2 跑某个演示
+
+```bash
+# 改 uapps/agent-task-demo/uapp.toml 的 [[autostart]] command，例如：
+#   command = "/usr/local/bin/agent-task-demo --kernel-read"
+make uapps UAPPS=agent-task-demo    # 重打 disk.img（约 2 GiB）
+timeout 240 make run                # 超时退出码 124 是正常的
+```
+
+### 9.3 本机实测结果
+
+| 项 | 结果 |
+|---|---|
+| `make build` | OK |
+| `make clippy` | exit 0 |
+| kprocess 单测 | 133 passed(其中 `agent_task` 16 条) |
+| ksyscall 单测 | 218 passed |
+| 10 个内核演示模式 | 全部 `all expectations hold` |
+| 默认启动 | 正常,无 panic |
+| 架构文档锚点 | 48 条引用全部有效 |
+
+### 9.4 风险点(跑之前值得知道)
+
+- `make run` 在 `timeout` 下**总是**退出 124,要看 guest 输出而不是退出码。
+- 每次 `make uapps` 重打 2 GiB 镜像,一轮演示约 3 分钟。
+- 内核单测跑在 guest 里,失败信息在串口日志中,`make` 只会报 "guest unit tests did not pass"。
+
+---
+
+## 10. 变更清单
+
+新增(6 个文件):
+
+| 文件 | 行数 | 作用 |
+|---|---|---|
+| `process/kprocess/src/agent_task.rs` | 1449 | 契约对象、代数、六个执行点的内核侧 |
+| `core/ksyscall/src/private_syscall.rs` | 415 | 9 个私有调用 |
+| `fs/kvfs/src/access_policy.rs` | 118 | kvfs 侧的 open 策略钩子 |
+| `process/kprocess/ut-tests/agent_task.rs` | 264 | 16 条契约单测 |
+| `docs/agent-task-architecture.md` | 1439 | 设计与论证 |
+| `uapps/agent-task-demo/` | 3492 + 554(README) | 用户态原型 + 10 个内核演示 |
+
+修改(22 个文件),关键几处:
+
+| 文件 | 改动 |
+|---|---|
+| `process/kprocess/src/process.rs` | 非 Option 的 `agent_task` 字段、`install_agent_task`(唯一写入口,带覆盖检查) |
+| `process/kprocess/src/process_runtime/mod.rs` | fork 期绑定身份、检查限额、迁移 cgroup、安装 namespace bundle |
+| `process/kexec/src/loader.rs` | exec 点:对已打开镜像算内容哈希 |
+| `fs/kvfs/src/file.rs` | `vfs_open` 挂钩子 |
+| `net/knet/src/socket/mod.rs` | `connect_with_cred` 按地址检查 |
+| `posix/mm/src/mmap.rs` | mmap 内存限额 |
+| `core/ksyscall/src/task/namespace.rs` | 两条 setns 通道的 bundle 检查 |
+| `process/kns/src/nsproxy.rs` | `contains()`:bundle 成员判定 |
+| `uapps/agent-task-demo/` | 15 个模式 |
+
+`git status`:22 modified + 6 untracked,**没有无关修改**。
+
+---
+
+## 11. 下一步
+
+按依赖顺序,不是按兴趣:
+
+1. **在 guest 里激活 cgroup 层级**,把 `pids limited by counting` 换成
+   `pids limited by cgroup`,顺带关掉并发创建竞争。这是 rootfs/init 的活,不是内核契约的活。
+2. **Transaction 主线**。这是唯一整条没开始的主线,也是与愿景差距最大的一块。
+   它需要的不是执行点,而是一整套 overlay 提交/回滚路径 —— 工作量与前面所有内容同级。
+3. CPU 时间限额(第三个资源维度)。
+
+真正值得先想清楚的问题不是"还差什么功能",而是:
+**Transaction 的提交点应该是一个新的 syscall,还是复用现有的 `agent_task_commit` 语义?**
+在没有这个决定之前,动手写 overlay 会返工。

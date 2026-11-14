@@ -1,0 +1,42 @@
+[sup] root=/tmp/exp/root watch=['openat'] budget=1 unknown=deny
+[sup] ALLOW nr=257 pid=87849 read /etc/ld.so.cache
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/x86_64-linux-gnu/libm.so.6
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/x86_64-linux-gnu/libz.so.1.3
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/x86_64-linux-gnu/libexpat.so.1.9.1
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/x86_64-linux-gnu/libc.so.6
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/locale/locale-archive
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/x86_64-linux-gnu/gconv/gconv-modules.cache
+[sup] ALLOW nr=257 pid=87849 read /usr/pyvenv.cfg
+[sup] ALLOW nr=257 pid=87849 read /usr/bin/pyvenv.cfg
+[sup] ALLOW nr=257 pid=87849 read /usr/bin/python3._pth
+[sup] ALLOW nr=257 pid=87849 read /usr/bin/python3.12._pth
+[sup] ALLOW nr=257 pid=87849 read /usr/bin/pybuilddir.txt
+[sup] ALLOW nr=257 pid=87849 read /usr/share/zoneinfo/Asia/Shanghai
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3.12
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3.12/encodings/__pycache__/__init__.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3.12/encodings
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3.12/encodings/__pycache__/aliases.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3.12/encodings/__pycache__/utf_8.cpython-312.pyc
+[sup] DENY  nr=257 pid=87849 errno=-13
+[sup] ALLOW nr=257 pid=87849 read /usr/local/lib/python3.12/dist-packages
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3/dist-packages
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3/dist-packages/distutils-precedence.pth
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3.12/lib-dynload
+[sup] DENY  nr=257 pid=87849 errno=-13
+[sup] ALLOW nr=257 pid=87849 read /usr/local/lib/python3.12/dist-packages
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3/dist-packages
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3/dist-packages/_distutils_hack/__pycache__/__init__.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3.12/dist-packages
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3.12/__pycache__/sitecustomize.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3/dist-packages/__pycache__/apport_python_hook.cpython-312.pyc
+[sup] ALLOW nr=257 pid=87849 read /usr/lib/python3.12/dist-packages
+[sup] ALLOW nr=257 pid=87849 read /tmp/exp/root/cases/case_c_orphan.py
+[sup] ALLOW nr=257 pid=87849 read /tmp/exp/root/cases/case_c_orphan.py
+[sup] ALLOW nr=257 pid=87849 read /proc/87848/stat
+[sup] ADOPT pid=87850 ppid=87849
+[sup] ALLOW nr=257 pid=87850 read /proc/87848/stat
+[sup] UNKNOWN pid=87851 (never observed a fork returning it)
+[sup] DENY  nr=257 pid=87851 errno=-1
+RESULT case-c: grandchild pid=87851 ppid=1 blocked (PermissionError)
+RESULT case-c: root task exited; the grandchild acted after its parent died
+[sup] done notifs=36 writes=0
