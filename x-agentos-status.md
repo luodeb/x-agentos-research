@@ -1,4 +1,4 @@
-# X-AgentOS 现状记录(M0 结束时)
+# X-AgentOS 现状记录
 
 > 记录时间:2026-11-14
 > 基线:X-Kernel `6335cbe71`(aarch64,QEMU)
@@ -15,7 +15,8 @@
 exec、open、connect、setns、mmap、撤销/结束。用户态能创建、收窄、派生、撤销、结束它,
 并通过内核侧的审计环看到"谁被拒、拒的是什么"。
 
-**Transaction 主线尚未开始。** 资源限额里,进程数是双实现(cgroup 休眠 + 计数生效),
+**Transaction 已有用户态 MVP、内核状态机和 memfs 暂存后端;copy-up 与原子持久提交尚未完成。**
+资源限额里,进程数是双实现(cgroup 休眠 + 计数生效),
 内存只有计数。这两点在第 8 节列明。
 
 ---
@@ -125,12 +126,12 @@ mem         67108864               # 同时映射字节上限
 
 ---
 
-## 4. 私有 ABI:244–252
+## 4. 私有 ABI:244–255
 
 `core/ksyscall/src/private_syscall.rs`(415 行)
 
 Linux 的私有区间从 `__NR_arch_specific_syscall`(aarch64 = 244)开始,且只在这条
-区间上空闲。**seccomp 先裁决,私有调用不是绕过 seccomp 的后门**——这是 9 个调用共同的入口约束。
+区间上空闲。**seccomp 先裁决,私有调用不是绕过 seccomp 的后门**——这是 12 个调用共同的入口约束。
 
 | 调用号 | 名字 | 参数 | 返回 |
 |---|---|---|---|
@@ -143,6 +144,9 @@ Linux 的私有区间从 `__NR_arch_specific_syscall`(aarch64 = 244)开始,且�
 | 250 | `agent_task_audit` | `buf, len` | 未截断长度 |
 | 251 | `agent_task_revoke` | `fd` | `0` |
 | 252 | `agent_task_end` | `fd` | 被 SIGKILL 瞄准的进程数 |
+| 253 | `agent_txn_create` | `task_fd, root_fd, flags` | txn fd |
+| 254 | `agent_txn_ctl` | `txn_fd, op, arg` | Seal/Commit/Abort/Rollback |
+| 255 | `agent_txn_read` | `txn_fd, kind, offset, buf, len` | 未截断总长度 |
 
 **为什么 `agent_task_image_id` 存在:** runtime 必须用某个东西构造 `fs.exec` 条目,
 而唯一诚实的来源是内核自己的答案。用户态自己算哈希 = 两套实现,分歧就是绕过。
@@ -299,13 +303,13 @@ fs context,root/cwd 会指向父任务树里的 mount。
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-**Transaction / overlay** | **未开始** | 整条主线(Plan→Dry Run→Preview→Commit→Rollback)没有实现。这是最大的缺口 |
+**Transaction / overlay** | **部分实现** | 用户态 MVP、`ktxn`、eager memfs 后端和 ABI 253–255 已落地;copy-up、原子可见和持久恢复未完成 |
 | 内存限额的 cgroup 后端 | 无 | kcgroup 只有 pids 控制器;`usage().memory_bytes` 仍是扫 VMA |
 | 进程限额的 cgroup 后端 | 已实现但**休眠** | 开发用的 guest 无活跃 pids 控制器,`describe` 显示 `pids limited by counting` |
 | 并发创建竞争 | 未关 | 回退路径下是"检查"不是"预留",并发 fork 可各自看到空位。cgroup 路径激活后才关 |
 | CPU 时间限额 | 未做 | 只有进程数与内存两个维度 |
 | 审计持久化 | 未做 | 128 条内存环,无落盘、无重放 |
-| 文件事务提交/回滚 | 未做 | 与 Transaction 同一件事 |
+| 文件事务提交/回滚 | 原型已做 | memfs 暂存 + 逐文件提交 + 冲突检查回滚;不是原子持久事务 |
 | 按指定组合派生 | ✅ 已做 | `ns_flags` |
 
 ### 8.3 与愿景的三处"形状"差异(有意为之,需主动说明)
@@ -349,6 +353,10 @@ timeout 240 make run                # 超时退出码 124 是正常的
 | `make clippy` | exit 0 |
 | kprocess 单测 | 133 passed(其中 `agent_task` 16 条) |
 | ksyscall 单测 | 218 passed |
+| ktxn 状态机单测 | 9 passed |
+| koverlay VFS 行为单测 | 7 passed |
+| 用户态 contract + broker 单测 | 15 passed |
+| 内核事务端到端 | 共享 namespace 拒绝、隔离写入、越权 Seal 拒绝、提交和回滚均通过 |
 | 10 个内核演示模式 | 全部 `all expectations hold` |
 | 默认启动 | 正常,无 panic |
 | 架构文档锚点 | 48 条引用全部有效 |
@@ -388,7 +396,33 @@ timeout 240 make run                # 超时退出码 124 是正常的
 | `process/kns/src/nsproxy.rs` | `contains()`:bundle 成员判定 |
 | `uapps/agent-task-demo/` | 15 个模式 |
 
-`git status`:22 modified + 6 untracked,**没有无关修改**。
+Transaction 新增:`fs/transaction/`、`fs/overlay/`、`uapps/agent-contract/`、
+`uapps/agent-broker/`、`uapps/agent-transaction-demo/`;设计与安全文档随 crate 提供。
+
+---
+
+## 10.1 Pi → JSON-RPC → Kernel Broker 已打通
+
+`xagent-pi/` 提供 Pi SDK 主机适配器，`uapps/agent-broker/` 提供 guest JSON-RPC 服务。
+每个会话创建独立 Agent Task、私有 mount namespace 和 eager Transaction；Broker 持有
+task/txn fd，Worker 出生在该任务中且关闭控制 fd，只通过 UnixStream 接收工具调用。
+
+真实 QEMU 已验证七类工具、BusyBox shell、Seal、错误摘要拒绝、Commit、Rollback、Abort、End、
+错误 token、越界读取和网络拒绝。越界 `/etc/passwd` 与 `10.0.2.2:80` 都在内核审计中留下
+deny。`make run HOSTFWD_PORT=61005` 将主机 61005 转发到 guest 5555。
+
+这次联调还修复了新建文件授权路径：negative dentry 不再调用 `inode()` 触发 panic，
+Node 锚点遍历时跳过无 inode 项，拒绝审计使用 0 作为无 inode 目标。
+
+2026-11-15 使用本机 `ai-debin/pi-agent` 完成真实模型端到端：模型通过 Pi SDK 调用一次远程
+`write` 创建 `/workspace/pi-e2e.txt`，Seal 预览一项变更，随后 Commit 成功并由 Rollback
+恢复工作区。自定义 provider 在 pi_agent_rust 0.8.0 下需设置 `authHeader: true` 才会发送
+Bearer 凭据。
+
+`xagent-pi --demo` 三幕终端流程也已在真实 QEMU 验证：正常模型写入后，同一 Task 的
+`/etc/passwd` 读取和 `10.0.2.2:80` 连接均返回 `Permission denied`，审计出现 `open deny`
+与 `connect deny`；随后 Seal、Commit、Rollback 成功。探测会匹配预期拒绝证据，不会把
+无关命令失败当作隔离成功。
 
 ---
 
@@ -398,10 +432,9 @@ timeout 240 make run                # 超时退出码 124 是正常的
 
 1. **在 guest 里激活 cgroup 层级**,把 `pids limited by counting` 换成
    `pids limited by cgroup`,顺带关掉并发创建竞争。这是 rootfs/init 的活,不是内核契约的活。
-2. **Transaction 主线**。这是唯一整条没开始的主线,也是与愿景差距最大的一块。
-   它需要的不是执行点,而是一整套 overlay 提交/回滚路径 —— 工作量与前面所有内容同级。
+2. **copy-up overlay 与持久提交**。当前 eager 双 memfs 快照验证了整个控制流,下一步要降低
+   复制成本,并由 ext4/JBD2 提供原子可见、崩溃恢复和持久 undo,不能把逐文件发布当成完成。
 3. CPU 时间限额(第三个资源维度)。
 
-真正值得先想清楚的问题不是"还差什么功能",而是:
-**Transaction 的提交点应该是一个新的 syscall,还是复用现有的 `agent_task_commit` 语义?**
-在没有这个决定之前,动手写 overlay 会返工。
+提交点已经确定为独立事务 ABI,不复用 task end:`agent_txn_create/read/ctl`(253–255)。
+`txn_fd` 记录 controller task id,Agent 即使继承 fd 也不能自行提交。

@@ -11,7 +11,9 @@
 |---|---|
 | **现状记录**(实现了什么、怎么做的、还差什么) | [`x-agentos-status.md`](x-agentos-status.md) |
 | 愿景与演讲主线(Identity / Transaction / Compositor) | [`x-agentos-rust-meetup.md`](x-agentos-rust-meetup.md) |
+| 20 分钟逐页讲稿与三幕演示手册 | [`x-agentos-rust-meetup-speech-guide.md`](x-agentos-rust-meetup-speech-guide.md) |
 | 设计与论证(1400 行,含实测数据) | `x-kernel/docs/agent-task-architecture.md`(在下面的内核分支里) |
+| Pi SDK → Agent Broker 工具网关 | [`xagent-pi/`](xagent-pi/) |
 | 对照组实验:Linux 用户态强制的实测上限 | [`experiments/linux-enforcement-baseline/`](experiments/linux-enforcement-baseline/) |
 
 ## 内核实现
@@ -50,7 +52,7 @@ git clone -b feat/agent-task-m0 https://gitee.com/luodeb/x-kernel.git
 | `mmap` | 子树已映射字节对祖先链 | `ENOMEM` |
 | 全部 | `is_revoked()` 先于任何授权 | `EACCES` |
 
-私有 ABI 244–252:`create / enter / status / image_id / fork / self / audit / revoke / end`。
+私有 ABI 244–255:任务管理 `create / enter / status / image_id / fork / self / audit / revoke / end`,事务管理 `txn_create / txn_read / txn_ctl`。
 
 ### 三条关键判据
 
@@ -74,5 +76,5 @@ git clone -b feat/agent-task-m0 https://gitee.com/luodeb/x-kernel.git
 
 ## 状态
 
-**Identity 主线已完整;Transaction 主线尚未开始。** 详见 [`x-agentos-status.md`](x-agentos-status.md)
+**Identity 主线已完整;Transaction 已有用户态 MVP、内核状态机和 memfs 暂存后端,但 copy-up 与原子持久提交尚未完成。** 详见 [`x-agentos-status.md`](x-agentos-status.md)
 第 8 节的偏离清单——那里也列了没做到的部分(cgroup 后端休眠、内存无控制器、并发创建竞争未关)。
