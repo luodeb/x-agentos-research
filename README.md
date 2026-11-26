@@ -18,6 +18,8 @@
 | 撤销完整性实验:撤销后还剩什么权限(X-Kernel vs Landlock) | [`experiments/revocation-residual/`](experiments/revocation-residual/) |
 | 放行之后:后台外传、脱离进程组、委托链、撤销延迟、guardscope 15 条路径(三种做法对照) | [`experiments/after-approval/`](experiments/after-approval/) |
 | 逃逸探针:不经过 open 能不能改到工作区外 | [`experiments/namespace-escape/`](experiments/namespace-escape/) |
+| 默认拒绝:没人挂钩的系统调用、作用于别的进程,受限任务能不能用 | [`experiments/default-deny/`](experiments/default-deny/) |
+| 回归:上面三组 + 审批层,一条命令,和各自 README 不一致就非零退出 | [`experiments/regress.sh`](experiments/regress.sh) |
 | 演示视频方案(Pi 五幕:身份、撤销、事务、人工控制、误删撤回) | [`demo/demo-plan.md`](demo/demo-plan.md) |
 | 工程汇报 PPT:2.0 按设计稿从零生成(`ppt/x-agentos-report-v2.0.pptx`,脚本 `ppt/build_deck_v2.0.js`,正文 23 页 + 附录 15 页);2.1 是同一内容的图标版,文字更少(`ppt/x-agentos-report-v2.1.pptx`,脚本 `ppt/build_deck_v2.1.js`);v1 成品 `ppt/x-agentos-report.pptx` 原样保留 | [`x-agentos-ppt-design-v2.md`](x-agentos-ppt-design-v2.md)、[`x-agentos-ppt-design.md`](x-agentos-ppt-design.md) |
 

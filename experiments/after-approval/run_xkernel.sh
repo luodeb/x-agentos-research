@@ -4,6 +4,9 @@
 #
 #   WORK=/path/outside/repo sh run_xkernel.sh
 #
+# The extracted log goes to logs/xkernel.log unless LOG names another file
+# (../regress.sh uses that to compare a run against the committed log).
+#
 # Needs a built kernel (`make build` in ../../x-kernel) and the musl target:
 #   rustup target add aarch64-unknown-linux-musl --toolchain 1.95.0
 #
@@ -15,6 +18,7 @@ cd "$(dirname "$0")"
 HERE=$(pwd)
 KERNEL=$HERE/../../x-kernel
 WORK=${WORK:?set WORK to a scratch directory outside the repo}
+LOG=${LOG:-$HERE/logs/xkernel.log}
 
 mkdir -p "$WORK"
 TREE=$WORK/tree
@@ -46,13 +50,17 @@ while [ $i -lt 600 ] && ! grep -aq '^LIFECYCLE-PROBE-DONE' "$WORK/serial.log"; d
     sleep 1
     i=$((i + 1))
 done
-kill -TERM -- "-$QEMU" 2>/dev/null || true
+# `kill -TERM -- -PGID` is a no-op under dash and left this script waiting on
+# QEMU forever; match the QEMU command line instead.
+pkill -f "$WORK/rootfs.img" 2>/dev/null || true
+sleep 1
+pkill -9 -f "$WORK/rootfs.img" 2>/dev/null || true
 wait "$QEMU" 2>/dev/null || true
 
 grep -aq '^LIFECYCLE-PROBE-DONE' "$WORK/serial.log" || { echo "guest did not finish; see $WORK/serial.log" >&2; exit 1; }
 # Kernel log records (ESC[37m[...] ... ESC[m ESC[m) interleave with the probe's
 # output, sometimes mid-line and across lines; keep only the probe's text.
-python3 - "$WORK/serial.log" "$HERE/logs/xkernel.log" <<'PY'
+python3 - "$WORK/serial.log" "$LOG" <<'PY'
 import re, sys
 PROBE = re.compile(r"(RESULT |== e\d|E3 |E5 |e\d: |LIFECYCLE-PROBE-|worker: |    )")
 raw = open(sys.argv[1], "rb").read().decode("utf-8", "replace").replace("\r", "")
@@ -71,5 +79,5 @@ for line in raw[start:end].split("\n"):
         out.append(line.rstrip())
 open(sys.argv[2], "w").write("\n".join(out) + "\n")
 PY
-grep '^RESULT' "$HERE/logs/xkernel.log"
-echo "log written to $HERE/logs/xkernel.log"
+grep '^RESULT' "$LOG"
+echo "log written to $LOG"

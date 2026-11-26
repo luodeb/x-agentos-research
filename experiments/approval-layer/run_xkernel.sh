@@ -1,8 +1,8 @@
 #!/bin/sh
 # Approval layer end to end on X-Kernel (QEMU): Pi's agent loop with a
 # scripted model, the X-AgentOS approval extension, the protocol-3 Broker and
-# per-call Agent Tasks. Writes logs/approval-demo.log; exits non-zero if any
-# check in `xagent-pi --approval-demo` fails.
+# per-call Agent Tasks. Writes logs/approval-demo.log (or LOG); exits non-zero
+# if any check in `xagent-pi --approval-demo` fails.
 #
 #   WORK=/path/outside/repo BUSYBOX=/path/to/static/busybox sh run_xkernel.sh
 #
@@ -15,7 +15,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 WORK=${WORK:?set WORK to a scratch directory outside the repo}
 BUSYBOX=${BUSYBOX:?set BUSYBOX to a static aarch64 busybox binary}
 PORT=${PORT:-61005}
-LOG=$HERE/logs/approval-demo.log
+LOG=${LOG:-$HERE/logs/approval-demo.log}
 mkdir -p "$WORK" "$HERE/logs"
 
 cd "$ROOT/x-kernel" || exit 1
