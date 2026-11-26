@@ -1,1 +1,4 @@
 /xagent-pi/target/
+__pycache__/
+experiments/*/uapps/*/out/
+experiments/*/uapps/*/target/

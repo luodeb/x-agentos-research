@@ -90,6 +90,59 @@ Linux 缺的正是这个东西。而且每个任务一套 namespace + 一个常�
 最后一行值得单独说:A 的结论不是"被拒绝了",而是**"什么都没发生"** ——
 在审计上,一次成功的逃逸和一次从未发生的访问无法区分。
 
+## 对照组 2:Landlock(正确的用户态做法)
+
+上面的 supervisor 是 seccomp-notify + `CONTINUE`,手册明确不推荐用于路径类裁决。
+审稿人会问:**换成 Linux 正确的工具,还拦不拦得住?** 所以这里用 Landlock 重跑同一组用例:
+
+- `landlock_sandbox.py`:与 `supervisor.py` **同一份策略**(运行时前缀可读可执行、`--root`
+  下可读写、其余拒绝),但交给内核在 open 时按**已解析的 inode** 判定;
+  `PR_SET_NO_NEW_PRIVS` 后 `landlock_restrict_self`,domain 随 fork/exec 继承、不可解除;
+- 三个用例程序**一字未改**;以 `nobody`(uid 65534)运行,不需要 root;
+- 环境:Ubuntu 24.04 arm64 云镜像,内核 **6.8.0-147**,LSM 列表含 `landlock`,**ABI 4**,
+  QEMU+KVM 4 vCPU(本机内核 4.19 无 Landlock,见 `run_landlock_vm.sh`)。
+
+```bash
+sh run_landlock.sh                      # 内核 >= 5.13 的机器上直接跑
+CACHE=~/vm-cache sh run_landlock_vm.sh  # 本机内核太旧时,起一台 6.8 的虚拟机跑
+```
+
+### 实测(2026-11-22)
+
+| 用例 | seccomp-notify(上文) | **Landlock** |
+|---|---|---|
+| **A** `openat2` | 逃逸,0 条记录 | **拦住**:`errno=13`(EACCES) |
+| **B** TOCTOU | 46% / 48% 逃逸 | **0 逃逸**:三轮各 20000 次,分别有 10382 / 10303 / 10505 次在打开瞬间解析到 secret,全部拒绝;另一轮 200000 次中 103691 次拒绝、0 逃逸(四轮共 26 万次) |
+| **C** 孤儿进程 | `deny` 误杀 / `allow` 读到 secret | **拦住**:孙进程 `ppid=1` 仍在 domain 内,`PermissionError`;无需猜血缘,也无"未知 pid"默认值 |
+
+原始日志:`logs/landlock-case-{a,b,c}.log`、`logs/landlock-case-b-repeat.log`。
+
+### 这推翻了什么
+
+**A、B、C 都不是"Linux 做不到",而是"seccomp-notify 这条路做不到"。** 三条失败的根因——
+syscall 面要枚举、检查与使用不原子、通知里没有血缘——Landlock 一条都没有:它挂在 LSM 的
+文件打开路径上(与 syscall 无关),判定的是已解析对象(没有 TOCTOU),domain 绑在凭据上随
+派生继承(reparent 无关)。所以:
+
+- 上文 B、C 的"结构性"只对 seccomp-notify 成立,**不能**再推广为"Linux 用户态强制的上限";
+- "与契约的对应"表里"按 `(mount, inode)` 裁决做不到"一行,对 Landlock 不成立;
+- **"裁决按对象不按名字"和"派生只收窄"不再是 X-AgentOS 相对 Linux 的差异点**——Landlock 两者都有。
+
+### 还剩什么:Landlock 表达不了的(分析,待逐条实测)
+
+| X-AgentOS 语义 | Landlock(ABI 4,内核 6.8) | 需要再拼什么 |
+|---|---|---|
+| **外部撤销**(`agent_task_revoke`,只收权不杀进程) | 只能**自我**收窄,没有作用于另一个 domain 的 API;外部只能杀进程。**已实测**(`../revocation-residual/`):即使自我收窄,之前 fork 的子进程仍能重新 open;已持有的 fd、socket、映射全部残留。X-Kernel 拦住了全部新获取;加上"描述符和共享映射携带授权"之后,已持有的残留从 6/6 降到 0/6(加了 fcntl 锁一项后是 0/7) | 无;只能 kill |
+| **写入/进程/内存额度** | 无计数(实测打印 `NOT EXPRESSIBLE: --budget`) | cgroup v2(pids、memory),是另一个对象、另一套生命周期 |
+| **exec 按内容哈希** | `EXECUTE` 只按路径层级 | IMA appraisal,但它是全局策略,不按任务 |
+| **网络按字面地址**(`net.connect 10.0.2.2:80`) | ABI 4 只有 TCP bind/connect **按端口**,无地址、无 UDP | netns + nftables,或 seccomp/eBPF |
+| namespace bundle / `setns` 成员约束 | 不涉及 | seccomp 过滤 `setns`,按 fd 无法判定成员 |
+| 被拒操作的内核侧审计 | 6.8 无;6.15 起有带 domain id 的审计记录 | auditd |
+| 上述各项**在同一对象上原子一致** | — | 多机制各自状态,撤销/结束时没有统一收回点 |
+
+前四行可以各写一个可运行的反例(下一步)。最后一行才是 X-AgentOS 真正的论点:
+**不是"Linux 缺某个机制",而是这些机制分属不同对象,没有一个能被整体派生、撤销和结束的任务。**
+
 ## 这个实验不能证明什么
 
 - 不能证明"Linux 无法约束 agent"。它能,而且 `bwrap`(codex 在用)做得比这个
@@ -104,7 +157,9 @@ Linux 缺的正是这个东西。而且每个任务一套 namespace + 一个常�
 Linux 做到,而且应该用。
 
 **做不到的部分**:一个跨进程、可撤销、带派生链与预算的**任务对象**。缺了它,
-"父任务死了子任务不许再派生"这类规则无法表达,path 级裁决只能在
-"可能被 race"和"必须再套一层 namespace"之间二选一。
+"父任务死了子任务不许再派生"这类规则无法表达;撤销、额度、按哈希 exec、按地址联网
+分散在 Landlock / cgroup / IMA / netns 各自的对象里,没有统一的派生与收回点。
 
-这三条实测把立论从"我认为"压到了"我测过":A 可修但无界,B 和 C 是接口性质决定的。
+修订(2026-11-22):原结论说"path 级裁决只能在可能被 race 和必须再套一层 namespace 之间
+二选一",Landlock 对照组证明这不成立——A、B、C 在 Landlock 下全部拦住。seccomp-notify 的三条
+失败是**这一接口**的性质,不是 Linux 的上限。立论应以上面"还剩什么"一表为准。

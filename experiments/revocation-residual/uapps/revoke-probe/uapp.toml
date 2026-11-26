@@ -1,0 +1,28 @@
+[package]
+name = "revoke-probe"
+description = "Measures what authority survives revocation: held fds, sockets, mappings, children"
+enabled = true
+order = 40
+
+# Same no-C-toolchain build as agent-task-demo: rust-lld links against the
+# self-contained musl that ships with the rustup target.
+[prepare]
+env = [
+  "RUSTFLAGS=-C linker=rust-lld -C link-self-contained=yes",
+  "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld",
+]
+commands = [
+  "cargo build --release --target aarch64-unknown-linux-musl",
+  "mkdir -p out",
+  "cp target/aarch64-unknown-linux-musl/release/revoke-probe out/revoke-probe",
+]
+
+[[install]]
+src = "out/revoke-probe"
+dest = "/usr/local/bin/revoke-probe"
+mode = "0755"
+
+[[autostart]]
+name = "revoke-probe"
+command = "/usr/local/bin/revoke-probe --backend xkernel; /usr/local/bin/revoke-probe --backend none; echo REVOKE-PROBE-DONE"
+background = false

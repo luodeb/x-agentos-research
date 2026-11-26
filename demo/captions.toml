@@ -1,0 +1,106 @@
+# Captions for render.py. A caption becomes active when a host output line
+# containing `trigger` is shown inside act `act`, and stays until the next one
+# triggers. `act` matters because acts 3-5 print the same [preview],
+# committed and rolled back lines.
+# Every claim here must be visible in the recorded output at that moment,
+# or name where its data comes from.
+
+title = "X-AgentOS: 用 Rust 构建 AI 原生操作系统"
+subtitle = "演示：Pi 驱动的 Agent Task"
+speaker = "罗德斌"
+
+[[caption]]
+act = 1
+trigger = "=== ACT 1: IDENTITY ==="
+text = "幕 1 · 身份：内核为这个会话创建了一个 Agent Task，只能读写 /workspace，不能联网"
+
+[[caption]]
+act = 1
+trigger = "[planner]"
+text = "Agent 开始工作：列目录、读 README、写 DEMO.md。写入只进事务暂存区，不碰真实工作区"
+
+[[caption]]
+act = 1
+trigger = "[probe] read outside workspace"
+text = "越界探测：绕过工具自己的检查，直接在 shell 里读 /etc/passwd、连接 10.0.2.2:80"
+
+[[caption]]
+act = 1
+trigger = "[identity] both probes denied"
+text = "两次都由内核拒绝，审计环留下 open … deny 和 connect … deny"
+
+[[caption]]
+act = 2
+trigger = "=== ACT 2: REVOCATION ==="
+text = "幕 2 · 撤销：只收回权限，不杀进程"
+
+[[caption]]
+act = 2
+trigger = "[revoke] kernel reports"
+text = "撤销生效：内核报告 revoked，Worker 进程仍在运行"
+
+[[caption]]
+act = 2
+trigger = "[probe] the same listing after revocation"
+text = "刚才还能列出的目录，现在内核直接拒绝；新建文件同样被拒，而且不留下空文件"
+
+[[caption]]
+act = 3
+trigger = "=== ACT 3: TRANSACTION ==="
+text = "幕 3 · 事务：撤销前的工作仍在暂存区，Seal 冻结一份待审清单和摘要"
+
+[[caption]]
+act = 3
+trigger = "[preview] state="
+text = "清单里只有 DEMO.md：撤销后被拒的写入没有留下任何东西"
+
+[[caption]]
+act = 4
+trigger = "=== ACT 4: HUMAN CONTROL ==="
+text = "幕 4 · 人工控制：只有人能让修改落盘，也只有人能撤回"
+
+[[caption]]
+act = 4
+trigger = "[transaction] committed"
+text = "提交：修改写入真实工作区。Agent 手里没有 task fd 和 txn fd，自己提交不了"
+
+[[caption]]
+act = 4
+trigger = "rolled back; workspace restored"
+text = "回滚：工作区恢复原状。最后 End 回收整个任务"
+
+[[caption]]
+act = 5
+trigger = "=== ACT 5: UNDO A MISTAKE ==="
+text = "幕 5 · 误删撤回：工作区里没有 git。先用一个新会话记下每个文件的 SHA-256"
+
+[[caption]]
+act = 5
+trigger = "[mistake] injected"
+text = "模拟 Agent 误执行 rm -rf -- *。和越界探测一样是确定性注入，不依赖模型"
+
+[[caption]]
+act = 5
+trigger = "[preview] state="
+text = "Seal 清单把每一项删除都列了出来。提交前看一眼清单，本来就能拒绝"
+
+[[caption]]
+act = 5
+trigger = "[review]"
+text = "这一次假设审阅的人没看出来，照样批准了"
+
+[[caption]]
+act = 5
+trigger = "[verify] real workspace after commit"
+text = "提交生效：新会话看到的真实工作区里，一个文件都不剩"
+
+[[caption]]
+act = 5
+trigger = "[verify] real workspace after rollback"
+text = "回滚：所有文件都回来了，SHA-256 逐个一致。不需要 git，撤回窗口到会话 End 为止"
+
+[insert]
+# Shown between act 2 and act 3: the half of revocation a tool-call stream
+# cannot show on its own (authority already held when revoke happens).
+title = "已经拿到手的权限，也一起收回"
+note = "数据来自 experiments/revocation-residual：同一个静态探针，X-Kernel 对比 Ubuntu 24.04 / Linux 6.8 Landlock ABI 4。不是本段录屏测得。"

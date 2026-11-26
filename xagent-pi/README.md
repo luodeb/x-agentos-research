@@ -14,7 +14,10 @@ Agent Task 中执行；文件修改经 Seal 预览后，由人决定 Commit、Ab
 - 创建任务时固定 `network=false`、`transaction=true`；
 - Agent 完成后自动 Seal，打印 manifest 和 SHA-256；
 - 默认等待人工输入后 Commit，拒绝或 EOF 则 Abort；
-- `--rollback` 可在提交后立即验证恢复路径。
+- `--rollback` 可在提交后立即验证恢复路径；
+- 协议 0.2：`session.revoke` 在不杀进程的情况下收回任务权限，`session.status` / `session.audit`
+  读出内核状态和本任务的审计记录；
+- `--scripted` 用固定工具调用代替模型，没有模型凭据时也能复现内核侧演示。
 
 本目录实现 **Pi 主机端和线协议**。配套 guest 服务
 `x-kernel/uapps/agent-broker` 已实现，工具在真实内核 Agent Task 和 Transaction 中执行。
@@ -78,14 +81,21 @@ Commit these changes? [y/N]
 xagent-pi --yes --rollback --workspace /workspace '将 README 的标题改为 X-AgentOS'
 ```
 
-## 三幕终端演示
+## 五幕终端演示
 
-`--demo` 在同一个 Agent Task 中串联 Identity、Transaction 和人工控制，不需要 Niri：
+`--demo` 在同一个 Agent Task 中串联 Identity、Revocation、Transaction 和人工控制，再用第二个会话演示误删撤回，不需要 Niri：
 
-1. **Identity**：Pi 完成正常任务，随后测试客户端直接读取 `/etc/passwd` 并连接
+1. **Identity**：Pi 完成正常任务，随后测试客户端经 shell `cat /etc/passwd` 并连接
    `10.0.2.2:80`；两次请求都必须被拒绝，否则演示 fail closed 并 Abort；
-2. **Transaction**：Seal 并打印 staged manifest、变更数和 SHA-256，等待人工确认；
-3. **Human Control**：确认后 Commit，再选择是否 Rollback，最后 End 回收任务。
+2. **Revocation**：撤销前列目录成功；`session.revoke` 之后内核报告 `revoked`，同一列目录和新写入都
+   返回 `Permission denied`，Worker 进程仍在运行；
+3. **Transaction**：Seal 并打印 staged manifest、变更数和 SHA-256；撤销前的改动仍在，等待人工确认；
+4. **Human Control**：确认后 Commit，再选择是否 Rollback，最后 End 回收任务；
+5. **Undo a mistake**：工作区没有 git。先用一个新会话记下每个文件的 SHA-256；再开一个会话，
+   确定性注入 `rm -rf -- *`，Seal 清单把每项删除列为 `[delete]`；演示里人照样批准 Commit，
+   新会话看到真实工作区为空；Rollback 后新会话核对每个文件的 SHA-256 与误删前一致，否则 fail closed。
+
+前两幕结束时打印本任务新增的内核审计记录（`[audit] …`）。
 
 越权请求由测试客户端确定性地发送，不依赖模型配合犯错。除了检查 `is_error`，
 还会匹配预期的拒绝文本，避免把命令不存在或重定向失败误报为网络隔离。guest 串口中的
@@ -98,12 +108,58 @@ xagent-pi --demo \
   '读取项目并创建一个 DEMO.md，说明这个项目的工作区隔离和事务提交'
 ```
 
-完全脚本化时使用 `--demo --yes --rollback`；不加 `--yes` 才能展示人工确认点。
+完全脚本化时使用 `--demo --yes --rollback`；不加 `--yes` 才能展示人工确认点。没有模型凭据时：
+
+```bash
+xagent-pi --demo --scripted --workspace /workspace
+```
+
+输出会标明 `scripted: fixed tool calls, no model involved`。
+
+## 审批层：Pi 插件
+
+`--approval` 加载随二进制打包的 Pi 插件 `extensions/x-agentos-approval.mjs`（`--approval-extension <path>` 换成自己的）。
+审批判断，内核执行：
+
+- 每次工具调用之前（Pi 的 `tool_call` 事件），插件判断该不该做、给多少：工作区外的读写、联网命令、
+  成批删除直接拒绝；看起来只读的 bash 只给读工作区；`write`/`edit` 只给那一个文件；后台命令给写工作区；
+- 给多少通过 `xagent-pi ctl grant` 交给 Broker（协议 `session.grant`）。Broker 在会话任务派生出的
+  **这次调用的任务**里执行这一次调用，内核保证它只能比会话窄。清单交不上就不放行；
+- 后台命令返回后（`tool_result` 事件），插件调 `xagent-pi ctl revoke-call` 只收回这一次调用：
+  它留在后台的进程失去权限，会话照常；
+- 插件还注册了 `/xagent-revoke-call <id>`、`/xagent-revoke`、`/xagent-audit` 三个命令。
+
+插件用 Pi 的 `pi.exec` 调 `xagent-pi ctl`，所以以 `permissive` 扩展策略加载；只加载这一个插件。
+
+```bash
+xagent-pi --approval --workspace /workspace --provider ai-debin --model pi-agent '整理工作区'
+```
+
+没有模型凭据时，`--approval-demo` 用脚本代替模型，仍然走 Pi 真实的 agent loop 和插件事件，
+之后逐条核对效果，任何一条不符都 fail closed：
+
+```bash
+xagent-pi --approval-demo --workspace /workspace
+```
+
+脚本依次是：`ls`（只给读）、写 `tidy.sh`（只给写这一个文件）、`sh tidy.sh`（只给读，脚本要写
+`tidy.log`，必须被内核拒绝）、`setsid … &` 后台每秒追加 `sync.log`（调用期间先写一行；返回后收回这一次调用，之后 3 秒
+`sync.log` 行数必须不变，内核审计里必须有这次调用的任务被拒的记录）、读 `/etc/passwd`（插件拒绝，Broker 必须从没收到这次调用）。
+
+`xagent-pi ctl` 也可以单独用，每次打印一个 JSON 对象：
+
+```bash
+xagent-pi ctl --session session-1 grant --call c1 --read /workspace --write /workspace/out
+xagent-pi ctl --session session-1 revoke-call --call c1
+xagent-pi ctl --session session-1 audit
+```
+
+策略测试：`node --test extensions/`。
 
 ## 强制边界
 
 - 注册表没有原生 `read/write/edit/bash`，模型不能经同名工具落到主机文件系统。
-- 不加载项目上下文文件、显式扩展、MCP、subagent 或后台任务。
+- 不加载项目上下文文件、MCP、subagent 或后台任务；扩展只在 `--approval` 时加载 X-AgentOS 审批插件。
 - Broker 是能力边界；工具参数检查和最终授权必须在 guest/内核侧重新执行。
 - Pi 不持有 task fd 或 txn fd，只持有远端 `session_id`，不能自行提交。
 - TCP 是首个开发传输，token 不是完整的生产认证方案；部署时应使用带双方

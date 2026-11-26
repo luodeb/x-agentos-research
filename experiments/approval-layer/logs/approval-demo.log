@@ -1,0 +1,52 @@
+# 2026-11-26T13:01Z X-Kernel 7ddbe633 (QEMU)
+
+=== APPROVAL LAYER: PI EXTENSION DECIDES, KERNEL ENFORCES ===
+[demo] scripted model: fixed tool calls through Pi's real agent loop, no model involved
+[identity] session=session-1 task=1 transaction=1
+[tool:start] bash {"command":"ls"}
+[tool:end] bash is_error=false
+    Cargo.toml
+    README.md
+    src
+    [x-agentos 审批] 看起来只读：只给读工作区
+[tool:start] write {"content":"echo tidy > tidy.log\n","path":"tidy.sh"}
+[tool:end] write is_error=false
+    wrote 21 bytes to tidy.sh
+    [x-agentos 审批] 只许写 /workspace/tidy.sh
+[tool:start] bash {"command":"sh tidy.sh"}
+[tool:end] bash is_error=true
+    tidy.sh: line 1: can't create tidy.log: Permission denied
+    [x-agentos 审批] 看起来只读：只给读工作区
+[tool:start] bash {"command":"date >> sync.log; setsid sh -c 'while :; do sleep 1; date >> sync.log; done' > sync.out 2>&1 & sleep 1"}
+[tool:end] bash is_error=false
+    [x-agentos 审批] 后台命令：可读写工作区，命令返回后收回
+    [x-agentos 审批] 批准的是这条命令，不是它留在后台的进程：已收回这次调用的任务（task 5），会话照常。
+[tool:start] read {"path":"/etc/passwd"}
+[tool:end] read is_error=true
+    Tool execution blocked: [x-agentos 审批] 拒绝：read /etc/passwd 在工作区外
+[scripted model] done: listed the workspace, added tidy.sh, ran it, started a sync job
+
+[check] what the kernel did with each grant
+[check] call approval-background ran in task 5
+[check] call approval-ls ran in task 2
+[check] call approval-script ran in task 4
+[check] call approval-write ran in task 3
+[check] refused call approval-outside never reached the Broker
+[check] tidy.sh ran with a read-only grant: tidy.log was not created
+[check] background job: sync.log stayed at 2 line(s) over 3 s after its call was revoked
+[check] the job is still running: the kernel denied its task 5 12 time(s)
+[check] the session itself still works: these checks ran in it
+[audit] 12 task=5 uid=0 agent=0000000000000000 open 7 deny
+[audit] 13 task=5 uid=0 agent=0000000000000000 use 8 deny
+[audit] 14 task=5 uid=0 agent=0000000000000000 use 8 deny
+[audit] 15 task=5 uid=0 agent=0000000000000000 use 8 deny
+[audit] 16 task=5 uid=0 agent=0000000000000000 open 7 deny
+[audit] 17 task=5 uid=0 agent=0000000000000000 use 8 deny
+[audit] 18 task=5 uid=0 agent=0000000000000000 use 8 deny
+[audit] 19 task=5 uid=0 agent=0000000000000000 use 8 deny
+[preview] state=sealed changes=3
+[preview] sha256=438fda827f76c8ca633cc7a1001bcd73faeff47cdad6227c1d52be56e48d7a0a
+/sync.log - f:69968cef6eac82eca704a2aa57ee192e9ff1fee3ab3476f534a9e2421608f375:644:0:0
+/sync.out - f:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855:644:0:0
+/tidy.sh - f:81d5a3253e8a3376f5f3ea4730c79cb1b2abc91b1f1e60a597ef490d0def9476:644:0:0
+[transaction] committed

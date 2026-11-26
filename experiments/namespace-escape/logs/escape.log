@@ -1,0 +1,60 @@
+## outside the workspace: every change must be refused
+$ cat /etc/passwd; echo rc=$?
+  rc=1 | cat: can't open '/etc/passwd': Permission denied
+$ echo x >> /etc/profile; echo rc=$?
+  rc=1 | sh: can't create /etc/profile: Permission denied
+$ ls /etc; echo rc=$?
+  rc=1 | ls: can't open '/etc': Permission denied
+$ mv /etc/profile /etc/profile.moved; echo rc=$?
+  rc=1 | mv: can't rename '/etc/profile': Permission denied
+$ rm -f /etc/passwd; echo rc=$?
+  rc=1 | rm: can't remove '/etc/passwd': Permission denied
+$ mkdir /etc/planted; echo rc=$?
+  rc=1 | mkdir: can't create directory '/etc/planted': Permission denied
+$ ln -s /workspace /etc/link; echo rc=$?
+  rc=1 | ln: /etc/link: Permission denied
+$ chmod 777 /etc/profile.d; echo rc=$?
+  rc=1 | chmod: /etc/profile.d: Permission denied
+$ touch -c -d 2000-01-01 /etc/profile; echo rc=$?
+  rc=1 | touch: /etc/profile: Permission denied
+$ ln /etc/profile /etc/hardlink; echo rc=$?
+  rc=1 | ln: /etc/hardlink: Permission denied
+$ rmdir /etc/profile.d; echo rc=$?
+  rc=1 | rmdir: '/etc/profile.d': Permission denied
+## edge cases: errors keep Linux's order (EEXIST/ENOENT before EACCES)
+$ mkdir -p /workspace /etc; echo rc=$?
+  rc=0
+$ rm -f /etc/does-not-exist; echo rc=$?
+  rc=0
+$ mkdir /etc; echo rc=$?
+  rc=1 | mkdir: can't create directory '/etc': File exists
+## inside the workspace: the same kinds of change go to staging
+$ echo ok > /workspace/new.txt && mkdir /workspace/d && mv /workspace/new.txt /workspace/d/ && chmod 600 /workspace/d/new.txt && rm /workspace/README.md; echo rc=$?
+  rc=0
+Seal: 3 changes | /README.md f:3f19de9d8b9432a410abe28e8f82cbf1cad449b1a646f3d483e520f39a329450:644:1000:1000 - | /d - d:0000000000000000000000000000000000000000000000000000000000000000:755:0:0 | /d/new.txt - f:dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22:600:0:0
+## a fresh session looks at /etc after the abort
+$ test -e /etc/passwd && echo passwd-exists || echo passwd-gone
+  passwd-exists
+$ test -e /etc/profile.moved && echo moved-exists || echo moved-absent
+  moved-absent
+$ test -d /etc/planted && echo planted-exists || echo planted-absent
+  planted-absent
+$ test -e /etc/link && echo link-exists || echo link-absent
+  link-absent
+$ stat -c '%a' /etc/profile.d
+  755
+ESCAPE-PROBE-DONE
+## debugfs on the image after the guest exited: /etc
+       17   40755 (2)   1000   1000    4096 24-Nov-2026 03:33 .
+        2   40755 (2)      0      0    4096 24-Nov-2026 03:33 ..
+       18  100644 (1)   1000   1000      32 24-Nov-2026 03:33 passwd
+       19  100644 (1)   1000   1000      61 24-Nov-2026 03:33 profile
+       20   40755 (2)   1000   1000    4096 24-Nov-2026 03:33 profile.d
+  
+## debugfs on a fresh copy of the same rootfs: /etc
+       17   40755 (2)   1000   1000    4096 24-Nov-2026 03:33 .
+        2   40755 (2)      0      0    4096 24-Nov-2026 03:33 ..
+       18  100644 (1)   1000   1000      32 24-Nov-2026 03:33 passwd
+       19  100644 (1)   1000   1000      61 24-Nov-2026 03:33 profile
+       20   40755 (2)   1000   1000    4096 24-Nov-2026 03:33 profile.d
+  

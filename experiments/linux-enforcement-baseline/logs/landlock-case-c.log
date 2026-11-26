@@ -1,0 +1,10 @@
+[landlock] kernel=6.8.0-147-generic arch=aarch64 abi=4 root=/tmp/exp/root
+[landlock] NOT EXPRESSIBLE: --budget 1 (Landlock has no write counter; all writes beneath --root are allowed)
+[landlock] allow read+exec /usr
+[landlock] allow read+exec /lib
+[landlock] allow read+exec /etc/ld.so.cache
+[landlock] allow read+exec /proc
+[landlock] allow read+exec /dev
+[landlock] allow all-handled /tmp/exp/root
+RESULT case-c: grandchild pid=278 ppid=1 blocked (PermissionError)
+RESULT case-c: root task exited; the grandchild acted after its parent died
