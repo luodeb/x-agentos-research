@@ -1,0 +1,28 @@
+[package]
+name = "lifecycle-probe"
+description = "After approval: background exfil, orphans, delegation, revoke latency, guardscope paths"
+enabled = true
+order = 41
+
+# Same no-C-toolchain build as revoke-probe: rust-lld links against the
+# self-contained musl that ships with the rustup target.
+[prepare]
+env = [
+  "RUSTFLAGS=-C linker=rust-lld -C link-self-contained=yes",
+  "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld",
+]
+commands = [
+  "cargo build --release --target aarch64-unknown-linux-musl",
+  "mkdir -p out",
+  "cp target/aarch64-unknown-linux-musl/release/lifecycle-probe out/lifecycle-probe",
+]
+
+[[install]]
+src = "out/lifecycle-probe"
+dest = "/usr/local/bin/lifecycle-probe"
+mode = "0755"
+
+[[autostart]]
+name = "lifecycle-probe"
+command = "/usr/local/bin/lifecycle-probe --all xkernel; /usr/local/bin/lifecycle-probe --all approval; echo LIFECYCLE-PROBE-DONE"
+background = false

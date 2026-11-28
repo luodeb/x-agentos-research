@@ -1,0 +1,7 @@
+[guest] uname=Linux 6.8.0-147-generic aarch64
+[guest] lsm=lockdown,capability,landlock,yama,apparmor
+[guest] Python 3.12.3
+[guest] uname=Linux 6.8.0-147-generic aarch64 nproc=4
+RESULT case-b: attempts=20000 denied=10303 escapes=0 elapsed=0.1s
+RESULT case-b: attempts=20000 denied=10505 escapes=0 elapsed=0.1s
+RESULT case-b: attempts=200000 denied=103691 escapes=0 elapsed=1.6s

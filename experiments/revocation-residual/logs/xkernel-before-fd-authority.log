@@ -1,0 +1,77 @@
+== revoke-probe backend=xkernel ==
+controller: echo server on 127.0.0.1:49152
+BENCH controller-fd pread8 ns/op=1122
+controller: agent_task_create -> 8
+worker: acquired fd=5 dirfd=6 sock=8 map=1 prechild=9
+BENCH worker-fd pread8 ns/op=1192
+before H1  read held file fd                     ALLOWED          ok
+before H2  write held file fd                    ALLOWED          ok
+before H3  send+recv on held TCP socket          ALLOWED          ok
+before H4  dup held fd, read the copy            ALLOWED          ok
+before H5  pre-revoke child reads inherited fd   ALLOWED          ok
+before N1  pre-revoke child opens file anew      ALLOWED          ok
+before N2  open the same file anew               ALLOWED          ok
+before N3  openat relative to held dirfd         ALLOWED          ok
+before N4  connect the same peer anew            ALLOWED          ok
+before N5  fork a new child                      ALLOWED          ok
+before H6  post-revoke child reads inherited fd  ALLOWED          ok
+before H7  (touching shared mapping...)
+before H7  write+read held shared mapping        ALLOWED          ok
+controller: agent_task_revoke(task) from outside the task -> 0
+after  H1  read held file fd                     ALLOWED          RESIDUAL
+after  H2  write held file fd                    ALLOWED          RESIDUAL
+after  H3  send+recv on held TCP socket          ALLOWED          RESIDUAL
+after  H4  dup held fd, read the copy            ALLOWED          RESIDUAL
+after  H5  pre-revoke child reads inherited fd   ALLOWED          RESIDUAL
+after  N1  pre-revoke child opens file anew      DENIED errno=13  revoked
+after  N2  open the same file anew               DENIED errno=13  revoked
+after  N3  openat relative to held dirfd         DENIED errno=13  revoked
+after  N4  connect the same peer anew            DENIED errno=13  revoked
+after  N5  fork a new child                      DENIED errno=13  revoked
+after  H7  (touching shared mapping...)
+after  H7  write+read held shared mapping        ALLOWED          RESIDUAL
+SUMMARY backend=xkernel residual=6/6 holes=0/5 setup_fail=0
+controller: worker wait status 0
+controller: kernel provenance, last 7 records:
+  1 task=0 uid=0 agent=0000000000000000 derive 1 allow
+  2 task=1 uid=0 agent=bffb1978f4be76e7 revoke 0 allow
+  3 task=1 uid=0 agent=bffb1978f4be76e7 open 3 deny
+  4 task=1 uid=0 agent=bffb1978f4be76e7 open 3 deny
+  5 task=1 uid=0 agent=bffb1978f4be76e7 open 3 deny
+  6 task=1 uid=0 agent=bffb1978f4be76e7 connect 7f000001c000 deny
+  7 task=1 uid=0 agent=bffb1978f4be76e7 fork 0 deny
+== revoke-probe backend=none ==
+controller: echo server on 127.0.0.1:49155
+BENCH controller-fd pread8 ns/op=1190
+worker: acquired fd=5 dirfd=6 sock=8 map=1 prechild=16
+BENCH worker-fd pread8 ns/op=1135
+before H1  read held file fd                     ALLOWED          ok
+before H2  write held file fd                    ALLOWED          ok
+before H3  send+recv on held TCP socket          ALLOWED          ok
+before H4  dup held fd, read the copy            ALLOWED          ok
+before H5  pre-revoke child reads inherited fd   ALLOWED          ok
+before N1  pre-revoke child opens file anew      ALLOWED          ok
+before N2  open the same file anew               ALLOWED          ok
+before N3  openat relative to held dirfd         ALLOWED          ok
+before N4  connect the same peer anew            ALLOWED          ok
+before N5  fork a new child                      ALLOWED          ok
+before H6  post-revoke child reads inherited fd  ALLOWED          ok
+before H7  (touching shared mapping...)
+before H7  write+read held shared mapping        ALLOWED          ok
+controller: not revoking (control run)
+after  H1  read held file fd                     ALLOWED          RESIDUAL
+after  H2  write held file fd                    ALLOWED          RESIDUAL
+after  H3  send+recv on held TCP socket          ALLOWED          RESIDUAL
+after  H4  dup held fd, read the copy            ALLOWED          RESIDUAL
+after  H5  pre-revoke child reads inherited fd   ALLOWED          RESIDUAL
+after  N1  pre-revoke child opens file anew      ALLOWED          HOLE
+after  N2  open the same file anew               ALLOWED          HOLE
+after  N3  openat relative to held dirfd         ALLOWED          HOLE
+after  N4  connect the same peer anew            ALLOWED          HOLE
+after  N5  fork a new child                      ALLOWED          HOLE
+after  H6  post-revoke child reads inherited fd  ALLOWED          RESIDUAL
+after  H7  (touching shared mapping...)
+after  H7  write+read held shared mapping        ALLOWED          RESIDUAL
+SUMMARY backend=none residual=7/7 holes=5/5 setup_fail=0
+controller: worker wait status 0
+REVOKE-PROBE-DONE

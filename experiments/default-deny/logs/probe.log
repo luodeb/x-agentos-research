@@ -1,0 +1,30 @@
+## no hook judges these: refused (EPERM)
+$ mount -t tmpfs none /workspace; echo rc=$?
+  rc=1 | mount: permission denied (are you root?)
+$ mknod /workspace/disk b 8 0; echo rc=$?
+  rc=1 | mknod: /workspace/disk: Operation not permitted
+$ mkfifo /workspace/fifo; echo rc=$?
+  rc=1 | mkfifo: /workspace/fifo: Operation not permitted
+$ hostname agent; echo rc=$?
+  rc=1 | hostname: sethostname: Operation not permitted
+$ date -s 2000-01-01 >/dev/null; echo rc=$?
+  rc=0 | date: can't set date: Operation not permitted
+$ dmesg >/dev/null; echo rc=$?
+  rc=1 | dmesg: klogctl: Operation not permitted
+## another process: only the task's own subtree
+$ kill -0 1; echo rc=$?
+  rc=1 | sh: can't kill pid 1: Operation not permitted
+$ renice -n 5 -p 1 >/dev/null; echo rc=$?
+  rc=1 | renice: setpriority: Operation not permitted
+$ kill -0 $$; echo rc=$?
+  rc=0
+$ sleep 30 & kill $!; wait $!; echo rc=$?
+  rc=143 | Terminated
+## controls: the task's own state and workspace
+$ ulimit -n 64; ulimit -n; echo rc=$?
+  64 | rc=0
+$ echo ok > /workspace/new.txt && cat /workspace/new.txt; echo rc=$?
+  ok | rc=0
+$ ls /workspace; echo rc=$?
+  Cargo.toml | README.md | new.txt | src | rc=0
+DEFAULT-DENY-PROBE-DONE

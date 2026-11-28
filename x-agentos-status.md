@@ -36,6 +36,13 @@ seccomp-notify supervisor 测了 Linux 用户态强制的上限:
 
 三条失败的**性质不同**:A 可修但无界(syscall 面 ≠ 操作面);B、C 是结构性的。
 
+**修订(2026-11-22):Landlock 对照组。** 同一份策略、同三个用例程序,改由 Landlock
+(Ubuntu 24.04,内核 6.8,ABI 4,uid 65534)强制:A 被拒(EACCES);B 四轮共 26 万次尝试 0 逃逸;
+C 的孙进程 reparent 后仍在 domain 内被拒。**因此上面的"结构性"只对 seccomp-notify 成立,不是
+Linux 用户态强制的上限。** 判据 1、4(按对象、只收窄)Landlock 已经具备,不能再作为相对 Linux 的
+差异点;仍成立的差异是外部撤销、额度、判据 2(按内容 exec)、按字面地址联网,以及它们在
+**同一个任务对象**上一并派生、撤销、结束——见实验 README"还剩什么"一节。
+
 ### 2.2 五条判据
 
 从上面推出来的不是"要更快",而是五条设计判据。后面每个实现细节都能回到这里:
@@ -126,27 +133,31 @@ mem         67108864               # 同时映射字节上限
 
 ---
 
-## 4. 私有 ABI:244–255
+## 4. 私有 ABI:`agent_ctl`(244)
 
-`core/ksyscall/src/private_syscall.rs`(415 行)
+**修订(2026-11-23):** 原来每个操作占一个号,12 个操作用满了 244–255。现在收拢成**一个**系统调用
+`agent_ctl(cmd, attr, size)`,形同 `bpf(2)`:
+- `cmd` 在寄存器里,seccomp 仍可按操作过滤;
+- `attr` 是若干 `u64` 字段,按 `clone3`/`openat2` 的可扩展结构体规则处理:短块缺省为零,长块未知部分
+  必须为零,否则返回 `E2BIG`;
+- 新功能只加命令,245–259 全部空出;未知命令返回 `EINVAL`,其余号返回 `ENOSYS`。
 
-Linux 的私有区间从 `__NR_arch_specific_syscall`(aarch64 = 244)开始,且只在这条
-区间上空闲。**seccomp 先裁决,私有调用不是绕过 seccomp 的后门**——这是 12 个调用共同的入口约束。
+Linux 的私有区间从 `__NR_arch_specific_syscall`(aarch64 = 244)开始,且只在 aarch64 和 loongarch64 上空闲。
 
-| 调用号 | 名字 | 参数 | 返回 |
+| cmd | 命令(原调用名) | 字段 | 返回 |
 |---|---|---|---|
-| 244 | `agent_task_create` | `spec, agent, ns_flags` | task fd |
-| 245 | `agent_task_enter` | `fd` | `0` |
-| 246 | `agent_task_status` | `fd, buf, len` | 未截断长度 |
-| 247 | `agent_task_image_id` | `fd, buf, len` | 未截断长度(`sha256:<hex>`) |
-| 248 | `agent_fork` | `fd` | 父进程得子 pid,子进程得 `0` |
-| 249 | `agent_task_self` | `buf, len` | 未截断长度 |
-| 250 | `agent_task_audit` | `buf, len` | 未截断长度 |
-| 251 | `agent_task_revoke` | `fd` | `0` |
-| 252 | `agent_task_end` | `fd` | 被 SIGKILL 瞄准的进程数 |
-| 253 | `agent_txn_create` | `task_fd, root_fd, flags` | txn fd |
-| 254 | `agent_txn_ctl` | `txn_fd, op, arg` | Seal/Commit/Abort/Rollback |
-| 255 | `agent_txn_read` | `txn_fd, kind, offset, buf, len` | 未截断总长度 |
+| 0 | `TASK_CREATE`(`agent_task_create`) | `spec, agent, ns_flags` | task fd |
+| 1 | `TASK_ENTER`(`agent_task_enter`) | `fd` | `0` |
+| 2 | `TASK_STATUS`(`agent_task_status`) | `fd, buf, len` | 未截断长度 |
+| 3 | `IMAGE_ID`(`agent_task_image_id`) | `fd, buf, len` | 未截断长度(`sha256:<hex>`) |
+| 4 | `TASK_FORK`(`agent_fork`) | `fd` | 父进程得子 pid,子进程得 `0` |
+| 5 | `TASK_SELF`(`agent_task_self`) | `buf, len` | 未截断长度 |
+| 6 | `AUDIT`(`agent_task_audit`) | `buf, len` | 未截断长度 |
+| 7 | `TASK_REVOKE`(`agent_task_revoke`) | `fd` | `0` |
+| 8 | `TASK_END`(`agent_task_end`) | `fd` | 被 SIGKILL 瞄准的进程数 |
+| 9 | `TXN_CREATE`(`agent_txn_create`) | `task_fd, root_fd, flags` | txn fd |
+| 10 | `TXN_CTL`(`agent_txn_ctl`) | `txn_fd, op, arg` | Seal/Commit/Abort/Rollback |
+| 11 | `TXN_READ`(`agent_txn_read`) | `txn_fd, kind, offset, buf, len` | 未截断总长度 |
 
 **为什么 `agent_task_image_id` 存在:** runtime 必须用某个东西构造 `fs.exec` 条目,
 而唯一诚实的来源是内核自己的答案。用户态自己算哈希 = 两套实现,分歧就是绕过。
@@ -160,18 +171,18 @@ Linux 的私有区间从 `__NR_arch_specific_syscall`(aarch64 = 244)开始,且�
 | 1 | `derive`(create) | 收窄代数 + 限额钳制 | `EACCES` |
 | 2 | `fork_process_runtime` | `usage().processes + 1` 对祖先链 | `EAGAIN` |
 | 3 | `ExecRequest::prepare` | 镜像 `sha256` 对 `fs.exec` | `EACCES` |
-| 4 | `VfsFileBuilder::vfs_open` | 解析出的 `Path` 对 `Anchor` | `EACCES` |
-| 5 | `connect_with_cred` | 字面对端地址 | `EACCES` |
+| 4 | `VfsFileBuilder::vfs_open`,以及不经过 open 的变更(删、建、改名、链接、改属性) | 解析出的 `Path` 对 `Anchor`;改名和链接不得扩权 | `EACCES` |
+| 5 | `connect_with_cred`、带地址的 `sendto`/`sendmsg`、`sys_socket`、Unix 名字解析 | 字面对端地址;只许 IPv4 TCP/UDP 和 Unix 套接字;Unix 路径套接字要对套接字文件有 `fs.write`,abstract 名字只能是本任务子树绑定的 | `EACCES` |
 | 6 | `sys_setns_{nsfd,pidfd}` | 目标是否在创建时的 bundle 内 | `EACCES` |
 | 7 | `sys_mmap` | `usage().memory_bytes + len` 对祖先链 | `ENOMEM` |
 | 8 | 全部执行点 | `is_revoked()` 优先于一切授权 | `EACCES` |
 
-### 5.1 派生(244)
+### 5.1 派生(`TASK_CREATE`)
 
 在当前进程的 fs 上下文里解析 spec、绑定锚点、创建 cgroup、记录审计。
 `initiator` 取自 `Cred`,**不从 spec 取**——让 agent 自报发起人等于允许冒用。
 
-### 5.2 fork(248 / 普通 fork)
+### 5.2 fork(`TASK_FORK` / 普通 fork)
 
 在子进程存在之前检查,失败不产生任何副作用。`agent_fork` 把身份**绑定在 fork 内部**
 (创建之后、发布之前),所以不存在"子进程正以父进程全部权限运行"的窗口。普通
@@ -202,10 +213,38 @@ kvfs 不认识 agent task,所以钩子反向:kvfs 暴露 `OpenAccessPolicy`,kpro
 解析不出来的授权 = 零授权(失败关死)。解析在锁外做(路径解析会分配、取文件系统锁,
 拿着 `SpinNoIrq` 是死锁)。
 
+**不经过 open 的变更(2026-11-23 补上)。** 原来只有 open 和 `O_CREAT` 受检查,于是
+连 `/etc` 都打不开的任务照样能 `rm /etc/passwd`、`mv`、`mkdir`、`ln -s`、`chmod`,
+而且工作区外没有暂存区,改动直接落盘、不进审计(QEMU 实测复现;这一项原来输给 Landlock)。
+现在 kvfs 对每类变更各调一次策略,规则照 Landlock:
+
+| 变更 | 钩子 | 需要 |
+|---|---|---|
+| `mkdir`、`mknod`、`symlink`、`O_CREAT` | `check_create` | 覆盖新条目的 `fs.write` |
+| `unlink`、`rmdir` | `check_remove` | 覆盖该条目的 `fs.write` |
+| `rename`(`RENAME_EXCHANGE` 两个方向各查一次) | `check_move` | 两端 `fs.write`;目标处的 `fs.read`/`fs.write` 源处必须已有(REFER 规则) |
+| `link` | `check_link` | 新条目 `fs.write`;同样不得扩权 |
+| `chmod`、`chown`、`utimes`、`setxattr`、`removexattr`、按名 `truncate` | `check_setattr` | 覆盖对象的 `fs.write` |
+
+撤销后全部拒绝并审计(`remove`、`rename`、`link`、`setattr`)。事务里同样先映射成工作区
+的逻辑路径。还没覆盖:`mount`、`umount`、`pivot_root`、`chroot`。
+
 ### 5.5 connect(字面地址)
 
 检查在内核**即将拨号**的地址上。名字不能作为单位:验证 `api.internal:443` 需要在内核
 里解析它,等于把 DNS 放进 TCB,并让一个可被竞态的解析器决定检查比较的是什么。
+
+**补齐网络这一面(2026-11-24,做 guardscope 路径评测时发现,未提交):** 原来只有 `connect`
+查 `net.connect`。下面三类都绕得过去,现在补上了:
+- UDP 带目的地址的 `sendto`/`sendmsg`:不建连接就能发。现在和 `connect` 一样查字面地址;
+- Unix 套接字完全不查。现在路径套接字要对套接字文件本身有 `fs.write`(Linux 的 DAC 也要求写权限);
+  abstract 名字没有文件可授权,只能连到本任务或其子任务绑定的名字(同 Landlock 的 scope);
+  knet 的名字解析是 `connect` 和 `sendto` 的共同入口,检查放在那里;
+- 原始 IP、packet、vsock、netlink 套接字只看 uid。现在受限任务只能建 IPv4 的 TCP、UDP 和
+  Unix 套接字;`socketpair` 不受影响。
+
+经 Unix 套接字建立的连接也打上授权标记,撤销时一起失效。改动:kprocess +108 行,
+`posix/net` 和 `net/knet` 共 34 行。威胁表 kprocess T-16。
 
 ### 5.6 setns(可变窄,不可换)
 
@@ -240,6 +279,69 @@ fs context,root/cwd 会指向父任务树里的 mount。
 除非它本来就运行在这个任务下——这正是 runtime 能从自己的某个线程里结束任务的原因。
 
 启动任务(id 0)不可撤销:总得有东西能运行。
+
+**实测边界(2026-11-22,`experiments/revocation-residual/`):** 撤销只作用于**新获取**。撤销后:
+- 重新 open、经 dirfd 的 `openat`、connect、fork 全部 `EACCES`,任务里已经存在的子进程也一起失效;
+- 撤销前已打开的文件 fd(读、写、`dup`)、已连接的 socket、已有的共享可写映射、子进程继承的 fd
+  **全部仍可用**,共 6/6 残留,而且不进审计环。
+
+这是因为 8 个执行点都在获取时检查,`read`/`write`/`send` 和内存访问不过执行点。
+Landlock 在这一半同样是 7/7 残留。
+
+**修复(同日,X-Kernel 工作区,未提交):描述符携带授权。**
+- 按授权打开的文件和按 `net.connect` 连接的 socket,在打开文件描述上记下授予它的任务;
+- `Files::get_file` 是所有 fd 系统调用的必经点,在这里检查本任务和祖先链是否已撤销,
+  拒绝写入审计环(`use … deny`);
+- 结果:残留从 6/6 降到 1/6,只剩共享映射;`dup`、继承的副本一起失效;
+  `pread` 开销 +32 ns(+2.7%),和启动间抖动同一个量级。
+
+**第二步(同日,未提交):共享映射。**
+- 打过标的文件建了共享映射后,登记进一个全局索引(从文件指向授权);
+- 撤销时,对授权已失效的文件调新的 `AddressSpace::zap_mappings`,清掉它在所有地址空间里的
+  页表项;
+- 共享文件映射缺页时重新检查授权,已撤销就 SIGBUS;
+- 结果:残留 **0/6**,未拦住 0/5,连跑 3 次结果一致;kprocess、kvfs、filemap 单元测试 503/503 通过;
+- 私有文件映射(含 exec 镜像)有意不处理,否则撤销会变成"进程缺页时就死",时机不确定。
+
+**第三步(2026-11-23,未提交):**
+- 所有执行点改为顺着祖先链检查(`is_withdrawn_in_chain`)。原来父任务被撤销后,子任务仍能
+  新获取权限;
+- `fcntl` 记录锁补上授权检查;
+- 逐条看过的绕过路径:`pidfd_getfd`、`sendfile`/`splice`、`/proc/self/fd/N` 重开、io_uring
+  (未实现)、epoll(只漏就绪事件);
+- 探针加了 N6、H8 之后:X-Kernel 残留 0/7、漏拦 0/6,Landlock 残留 8/8、漏拦 2/6;
+  单元测试 504/504 通过。
+
+**第四步(2026-11-23,做演示视频时发现,未提交):**
+- **撤销不再拦匿名内存。** 原来 mmap 执行点也查撤销,结果撤销后的 Worker 下一次分配内存就失败退出,
+  "只收权、不杀进程"变成了"在不确定的时刻杀进程"。内存是额度,不是对某个对象的权限,所以
+  `check_memory` 只查额度。文件映射仍要先拿 fd,而 fd 已经被撤销拦住;
+- **被拒绝的 `O_CREAT` 不再留下空文件。** 原来 open 策略在 `vfs_open` 里检查已解析的对象,而文件在
+  更早的 `lookup_open` 里就建好了:open 被拒,空文件却留在原地。现在 kvfs 加了 `check_create`,在创建
+  之前、父目录锁之外,按"父目录 + 名字"检查 `fs.write`,审计记为 `create … deny`。这一条不只在撤销后
+  成立,对从来没有写权限的任务同样成立;
+- **涉及子目录的提交不再误报冲突。** koverlay 的 Version 原来连目录大小一起比较,而 memfs 快照报目录项
+  个数、ext4 lower 报块大小,永远不相等:只要目录本身出现在变更里,就会返回 EBUSY。删除目录时是 Commit 失败,
+  新建目录时是之后的 Rollback 失败;"误删后靠事务撤回"在 ext4 上走不通(实测 `rm -rf` 一个子目录后 Commit 返回 EBUSY)。现在目录只比较类型、mode、uid/gid。单元测试的 lower 是 memfs,
+  所以测不出来;`demo/misdelete_check.py` 在 QEMU 里验证了 abort、commit 后 rollback,以及往已有子目录新增文件(对照)三种情况,
+  内核单元测试 6058 项全过;
+- 回归:revoke-probe 逐项结果不变(残留 0/7、漏拦 0/6);kprocess 136、kvfs 328、ksyscall 220 个单元测试
+  全部通过,clippy 通过;演示 `xagent-pi --demo --scripted` 四幕在 QEMU 里通过,Seal 清单里只有 DEMO.md。
+
+**放行之后的实验(2026-11-24,`experiments/after-approval/`):** 同一个静态二进制,在 X-Kernel
+和 Ubuntu 24.04(Linux 6.8,Landlock ABI 4)上对比“只有裁判”“裁判 + Landlock”“X-AgentOS”三种做法:
+- E1 后台外传:命令返回后它起的上传进程继续传。收回后 2 秒,无沙箱 7.56 MB、Landlock 7.55 MB、
+  X-AgentOS 0 B(0.6 ms 后首次被拒,进程没被杀);
+- E2 脱离进程组:`setsid` 出去的守护进程在杀进程组后三边都活着。再收回 1 秒:无沙箱 3.78 MB、
+  Landlock 3.76 MB、X-AgentOS 0 B;任务 status 里还认得它,`END` 回收;
+- E3 委托链:撤销中间一层,下两层 8 项(已持有的文件和连接、新 open、新 connect)X-AgentOS 8/8 失效,
+  Landlock 2/8,无沙箱 0/8;
+- E4 延迟:撤销开始到忙循环 Worker 首次被拒约 8 µs,和共享映射数无关;`REVOKE` 调用 6 µs
+  (无映射)到 322 µs(64 个映射);委托深度 16 层时 `pread` 慢约 11%;
+- E5 guardscope 15 条路径的 20 个越界用例:X-AgentOS 20/20,Landlock 15/20,无沙箱 0/20。
+
+另外发现 `agent-task-demo` 的 spawn、ns、revoke 三个模式在 `c213579b` 上 abort,补丁前后相同。
+原因是 `mem` 默认额度为 0。上面"内核实测 10 个模式"一表需要重新确认。
 
 ---
 
@@ -303,7 +405,7 @@ fs context,root/cwd 会指向父任务树里的 mount。
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-**Transaction / overlay** | **部分实现** | 用户态 MVP、`ktxn`、eager memfs 后端和 ABI 253–255 已落地;copy-up、原子可见和持久恢复未完成 |
+**Transaction / overlay** | **部分实现** | 用户态 MVP、`ktxn`、eager memfs 后端和 `agent_ctl` 的事务命令已落地;copy-up、原子可见和持久恢复未完成 |
 | 内存限额的 cgroup 后端 | 无 | kcgroup 只有 pids 控制器;`usage().memory_bytes` 仍是扫 VMA |
 | 进程限额的 cgroup 后端 | 已实现但**休眠** | 开发用的 guest 无活跃 pids 控制器,`describe` 显示 `pids limited by counting` |
 | 并发创建竞争 | 未关 | 回退路径下是"检查"不是"预留",并发 fork 可各自看到空位。cgroup 路径激活后才关 |
@@ -360,6 +462,7 @@ timeout 240 make run                # 超时退出码 124 是正常的
 | 10 个内核演示模式 | 全部 `all expectations hold` |
 | 默认启动 | 正常,无 panic |
 | 架构文档锚点 | 48 条引用全部有效 |
+| 全量 `make unittest`(2026-11-24,含删改检查和套接字检查) | 6062 passed,0 failed,20 ignored |
 
 ### 9.4 风险点(跑之前值得知道)
 
@@ -436,5 +539,5 @@ Bearer 凭据。
    复制成本,并由 ext4/JBD2 提供原子可见、崩溃恢复和持久 undo,不能把逐文件发布当成完成。
 3. CPU 时间限额(第三个资源维度)。
 
-提交点已经确定为独立事务 ABI,不复用 task end:`agent_txn_create/read/ctl`(253–255)。
+提交点已经确定为独立事务 ABI,不复用 task end:`agent_ctl` 的 `TXN_CREATE/TXN_READ/TXN_CTL` 命令。
 `txn_fd` 记录 controller task id,Agent 即使继承 fd 也不能自行提交。

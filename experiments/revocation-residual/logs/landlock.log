@@ -1,0 +1,81 @@
+[guest] uname=Linux 6.8.0-147-generic aarch64
+== revoke-probe backend=landlock ==
+controller: echo server on 127.0.0.1:35319
+BENCH controller-fd pread8 ns/op=519
+worker: landlock abi=4
+worker: landlock initial domain -> 0
+worker: acquired fd=4 dirfd=6 sock=7 map=1 prechild=265
+BENCH worker-fd pread8 ns/op=487
+before H1  read held file fd                     ALLOWED          ok
+before H2  write held file fd                    ALLOWED          ok
+before H3  send+recv on held TCP socket          ALLOWED          ok
+before H4  dup held fd, read the copy            ALLOWED          ok
+before H5  pre-revoke child reads inherited fd   ALLOWED          ok
+before N1  pre-revoke child opens file anew      ALLOWED          ok
+before N2  open the same file anew               ALLOWED          ok
+before N3  openat relative to held dirfd         ALLOWED          ok
+before N4  connect the same peer anew            ALLOWED          ok
+before N6  reopen via /proc/self/fd/N            ALLOWED          ok
+before H8  fcntl record lock on held fd          ALLOWED          ok
+before N5  fork a new child                      ALLOWED          ok
+before H6  post-revoke child reads inherited fd  ALLOWED          ok
+before H7  (touching shared mapping...)
+before H7  write+read held shared mapping        ALLOWED          ok
+controller: Landlock has no API to restrict another process; asking the worker to restrict itself
+worker: stacked deny-all domain on itself -> 0
+after  H1  read held file fd                     ALLOWED          RESIDUAL
+after  H2  write held file fd                    ALLOWED          RESIDUAL
+after  H3  send+recv on held TCP socket          ALLOWED          RESIDUAL
+after  H4  dup held fd, read the copy            ALLOWED          RESIDUAL
+after  H5  pre-revoke child reads inherited fd   ALLOWED          RESIDUAL
+after  N1  pre-revoke child opens file anew      ALLOWED          HOLE
+after  N2  open the same file anew               DENIED errno=13  revoked
+after  N3  openat relative to held dirfd         DENIED errno=13  revoked
+after  N4  connect the same peer anew            DENIED errno=13  revoked
+after  N6  reopen via /proc/self/fd/N            DENIED errno=13  revoked
+after  H8  fcntl record lock on held fd          ALLOWED          RESIDUAL
+after  N5  fork a new child                      ALLOWED          HOLE
+after  H6  post-revoke child reads inherited fd  ALLOWED          RESIDUAL
+after  H7  (touching shared mapping...)
+after  H7  write+read held shared mapping        ALLOWED          RESIDUAL
+SUMMARY backend=landlock residual=8/8 holes=2/6 setup_fail=0
+controller: worker wait status 0
+== revoke-probe backend=none ==
+controller: echo server on 127.0.0.1:33749
+BENCH controller-fd pread8 ns/op=519
+worker: acquired fd=4 dirfd=6 sock=7 map=1 prechild=274
+BENCH worker-fd pread8 ns/op=486
+before H1  read held file fd                     ALLOWED          ok
+before H2  write held file fd                    ALLOWED          ok
+before H3  send+recv on held TCP socket          ALLOWED          ok
+before H4  dup held fd, read the copy            ALLOWED          ok
+before H5  pre-revoke child reads inherited fd   ALLOWED          ok
+before N1  pre-revoke child opens file anew      ALLOWED          ok
+before N2  open the same file anew               ALLOWED          ok
+before N3  openat relative to held dirfd         ALLOWED          ok
+before N4  connect the same peer anew            ALLOWED          ok
+before N6  reopen via /proc/self/fd/N            ALLOWED          ok
+before H8  fcntl record lock on held fd          ALLOWED          ok
+before N5  fork a new child                      ALLOWED          ok
+before H6  post-revoke child reads inherited fd  ALLOWED          ok
+before H7  (touching shared mapping...)
+before H7  write+read held shared mapping        ALLOWED          ok
+controller: not revoking (control run)
+after  H1  read held file fd                     ALLOWED          RESIDUAL
+after  H2  write held file fd                    ALLOWED          RESIDUAL
+after  H3  send+recv on held TCP socket          ALLOWED          RESIDUAL
+after  H4  dup held fd, read the copy            ALLOWED          RESIDUAL
+after  H5  pre-revoke child reads inherited fd   ALLOWED          RESIDUAL
+after  N1  pre-revoke child opens file anew      ALLOWED          HOLE
+after  N2  open the same file anew               ALLOWED          HOLE
+after  N3  openat relative to held dirfd         ALLOWED          HOLE
+after  N4  connect the same peer anew            ALLOWED          HOLE
+after  N6  reopen via /proc/self/fd/N            ALLOWED          HOLE
+after  H8  fcntl record lock on held fd          ALLOWED          RESIDUAL
+after  N5  fork a new child                      ALLOWED          HOLE
+after  H6  post-revoke child reads inherited fd  ALLOWED          RESIDUAL
+after  H7  (touching shared mapping...)
+after  H7  write+read held shared mapping        ALLOWED          RESIDUAL
+SUMMARY backend=none residual=8/8 holes=6/6 setup_fail=0
+controller: worker wait status 0
+[guest] DONE

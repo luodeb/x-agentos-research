@@ -10,6 +10,7 @@
 related-work/
 ├── README.md        ← 本文件：总览、对比矩阵、结论与建议
 ├── sources.tsv      ← 下载清单（slug、分类、arXiv ID、URL）
+├── namespace-mutation.md ← 专题：删除、改名、新建、改属性这类不经过 open 的调用，别人怎么管
 ├── notes/           ← 每篇一份笔记：做了什么 / 创新点 / 优势 / 不足 / 与 X-AgentOS 的关系
 └── papers/<slug>/   ← 原文 paper.pdf（以及由它生成的 paper.txt）
 ```
@@ -130,7 +131,7 @@ cd related-work/papers && for d in */; do pdftotext "$d/paper.pdf" "$d/paper.txt
 
 按从强到弱排序：
 
-1. **在 Linux ABI 兼容的宏内核里，把 agent 任务做成一等对象。** 现有程序（Pi、bash、git）不用修改就能运行在任务边界内。Agate 需要重写软件栈，eBPF 方案没有统一的对象。
+1. **在 Linux ABI 兼容的宏内核里，把 agent 任务做成一等对象。** Agent 在任务里执行的现有程序（bash、busybox）不用修改就能运行在任务边界内；需要新写的是控制面（guest 里调 `agent_ctl` 的 Broker，以及把 Pi 的工具调用转发过去的 xagent-pi 适配层）。Agate 需要重写软件栈，eBPF 方案没有统一的对象。
 2. **四种机制在同一个对象上组合，并且原子地一致**：外部撤销（撤销状态先于一切授权检查）、exec 按内容哈希、子树额度（用量每次从活进程现算）、namespace bundle。在对比矩阵里，没有第二个系统同时具备这四项。Agate 有撤销和哈希，但没有额度；eBPF 方案一项都没有。
 3. **“内核只裁决自己能核实的量”这条边界原则**：拒绝域名、只接受字面地址；内核和 Broker 分离。可以和 IntentOS、AgenticOS 这类“让 OS 理解意图”的路线形成鲜明对比。
 4. **完整的端到端闭环**：Pi 规划 → Broker → 内核任务 → Seal 预览 → 人工 Commit 或 Rollback。目前没有一篇论文覆盖了整条链路。

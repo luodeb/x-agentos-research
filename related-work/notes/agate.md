@@ -50,7 +50,7 @@ D1–D3 由微内核的三件套（能力、带能力传递的 IPC、每个 agen
 | 撤销 | 能力派生树 + 子树撤销 | `agent_task_revoke`，最先检查 |
 | exec 绑定 | Image 能力绑定 ELF 的 SHA-256 | `fs.exec sha256:`，按打开的镜像判定 |
 | 身份 | IPC 由内核盖戳 | 任务对象 + 父链，执行点上用 `Arc::ptr_eq` 比较 |
-| 兼容性 | 需要重写 agent 软件栈 | **跑现有的 Linux 程序**（Pi、bash、git） |
+| 兼容性 | 需要重写 agent 软件栈 | **任务里跑现有的 Linux 程序**（bash、busybox）；控制面的 Broker 和 Pi 适配层是新写的 |
 | 评测 | 单元测试 + 一次往返 | 真实 QEMU 上跑通 Pi 端到端 + 对照实验 |
 
 - **X-AgentOS 的差异化应该落在两点上**：一是“在兼容 Linux ABI 的宏内核里实现能力语义”，现有 agent 不用改就能跑；二是“完整端到端闭环”，包括事务和人工确认。
