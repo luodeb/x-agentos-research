@@ -2,3 +2,8 @@
 __pycache__/
 experiments/*/uapps/*/out/
 experiments/*/uapps/*/target/
+
+# 活动 PPT 模板：本地使用，不进仓库（素材已拆到 ppt/template-1128/）
+/1128-北京站PPT模版.pptx
+# PowerPoint / WPS 打开文件时的临时锁文件
+.~*
